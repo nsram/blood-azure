@@ -10,7 +10,7 @@ permissions:
   contents: read
 
 env:
-  BLOOD_VERSION: "0.0.24"
+  BLOOD_VERSION: "0.0.25"
   # Explicitly disable live Azure tests in CI. Live tests are manual-only.
   BLOOD_AZURE_LIVE_TESTS: "0"
 
