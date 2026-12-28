@@ -1,0 +1,165 @@
+namespace azure.conformance
+
+priv layer FixedRespTransport(
+    want_method: azure.core.HttpMethod,
+    want_url: str,
+    reply: azure.core.HttpResponse,
+): azure.core.Transport {
+    fn send(req: azure.core.HttpRequest) -> azure.core.HttpResponse fails { azure.core.AzureError } {
+        if req.method != want_method {
+            fail azure.core.AzureError { kind: .Transport, message: "method mismatch" }
+        }
+        if req.url != want_url {
+            fail azure.core.AzureError { kind: .Transport, message: "url mismatch: ${req.url}" }
+        }
+        reply.clone()
+    }
+}
+
+test "Microsoft fixture: ResourceGroups_CreateOrUpdate (2025-04-01 CreateResourceGroup.json)" {
+    let body = r#"{"name":"my-resource-group","id":"/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/my-resource-group","location":"eastus","properties":{"provisioningState":"Succeeded"}}"#
+    let reply = azure.core.HttpResponse { status: 201, headers: [], body: std.bytes.of_str(body) }
+    let want = "https://management.azure.com/subscriptions/00000000-0000-0000-0000-000000000000/resourcegroups/my-resource-group?api-version=2025-04-01"
+    provide {
+        FixedRespTransport(.Put, want, reply)
+        azure.core.TokenCredential.Static("dummy-ms-fixture-token", 4_000_000_000)
+        azure.core.Endpoint.Static("https://management.azure.com")
+        azure.core.RetryConfig.None
+        azure.core.Clock.Fixed(1_700_000_000)
+        azure.core.Random.Constant(0)
+    } {
+        let rg = azure.resources.create_or_update_resource_group(azure.resources.CreateOrUpdateResourceGroupRequest {
+            subscription_id: "00000000-0000-0000-0000-000000000000"
+            resource_group_name: "my-resource-group"
+            body: azure.resources.ResourceGroup { location: "eastus" }
+        })?
+        assert rg.name == .Some("my-resource-group")
+        assert rg.location == "eastus"
+        if rg.properties is .Some(p) {
+            assert p.provisioning_state == .Some("Succeeded")
+        } else {
+            assert false
+        }
+    }
+}
+
+test "Microsoft fixture: KeyVault SetSecret & GetSecret (7.5 SetSecret-example.json, GetSecret-example.json)" {
+    let set_body = r#"{"value":"mysecretvalue","id":"https://myvault.vault.azure.net/secrets/crpsecret/03bcccc7c8cf4546a0e3e21e52560441","attributes":{"enabled":true,"created":1493938459,"updated":1493938459,"recoveryLevel":"Recoverable+Purgeable"}}"#
+    let set_reply = azure.core.HttpResponse { status: 200, headers: [], body: std.bytes.of_str(set_body) }
+    provide {
+        FixedRespTransport(.Put, "https://myvault.vault.azure.net/secrets/crpsecret?api-version=7.5", set_reply)
+        azure.core.TokenCredential.Static("dummy-ms-fixture-token", 4_000_000_000)
+        azure.core.Endpoint.Static("https://myvault.vault.azure.net")
+        azure.core.RetryConfig.None
+        azure.core.Clock.Fixed(1_700_000_000)
+        azure.core.Random.Constant(0)
+    } {
+        let bundle = azure.keyvault.secrets.set_secret(azure.keyvault.secrets.SetSecretRequest {
+            secret_name: "crpsecret"
+            body: azure.keyvault.secrets.SetSecretParameters { value: "mysecretvalue" }
+        })?
+        assert bundle.value == .Some("mysecretvalue")
+        assert bundle.id == .Some("https://myvault.vault.azure.net/secrets/crpsecret/03bcccc7c8cf4546a0e3e21e52560441")
+        if bundle.attributes is .Some(a) {
+            assert a.enabled == .Some(true)
+            assert a.recovery_level == .Some("Recoverable+Purgeable")
+        } else {
+            assert false
+        }
+    }
+
+    let get_body = r#"{"value":"mysecretvalue","id":"https://myvault.vault.azure.net/secrets/mysecretname/4387e9f3d6e14c459867679a90fd0f79","attributes":{"enabled":true,"created":1493938410,"updated":1493938410,"recoveryLevel":"Recoverable+Purgeable"}}"#
+    let get_reply = azure.core.HttpResponse { status: 200, headers: [], body: std.bytes.of_str(get_body) }
+    provide {
+        FixedRespTransport(.Get, "https://myvault.vault.azure.net/secrets/mysecretname/4387e9f3d6e14c459867679a90fd0f79?api-version=7.5", get_reply)
+        azure.core.TokenCredential.Static("dummy-ms-fixture-token", 4_000_000_000)
+        azure.core.Endpoint.Static("https://myvault.vault.azure.net")
+        azure.core.RetryConfig.None
+        azure.core.Clock.Fixed(1_700_000_000)
+        azure.core.Random.Constant(0)
+    } {
+        let bundle = azure.keyvault.secrets.get_secret(azure.keyvault.secrets.GetSecretRequest {
+            secret_name: "mysecretname"
+            secret_version: .Some("4387e9f3d6e14c459867679a90fd0f79")
+        })?
+        assert bundle.value == .Some("mysecretvalue")
+    }
+}
+
+test "Microsoft fixture: KeyVault GetSecrets with explicit :443 nextLink & DeleteSecret (7.5)" {
+    let list_body = r#"{"value":[{"contentType":"plainText","id":"https://myvault.vault.azure.net/secrets/listsecrettest0","attributes":{"enabled":true,"created":1482189047,"updated":1482189047}}],"nextLink":"https://myvault.vault.azure.net:443/secrets?api-version=7.2&$skiptoken=tok1&maxresults=1"}"#
+    let list_reply = azure.core.HttpResponse { status: 200, headers: [], body: std.bytes.of_str(list_body) }
+    provide {
+        FixedRespTransport(.Get, "https://myvault.vault.azure.net/secrets?api-version=7.5&maxresults=1", list_reply)
+        azure.core.TokenCredential.Static("dummy-ms-fixture-token", 4_000_000_000)
+        azure.core.Endpoint.Static("https://myvault.vault.azure.net")
+        azure.core.RetryConfig.None
+        azure.core.Clock.Fixed(1_700_000_000)
+        azure.core.Random.Constant(0)
+    } {
+        let page = azure.keyvault.secrets.get_secrets(azure.keyvault.secrets.GetSecretsRequest {
+            max_results: .Some(1)
+        })?
+        assert page.value.len() == 1
+        assert page.value[0].content_type == .Some("plainText")
+        let next = page.next_link ?? ""
+        // Verify RFC 6454 default-port normalization accepts :443 on https://myvault.vault.azure.net
+        let validated = azure.core.validate_next_link("https://myvault.vault.azure.net/secrets?api-version=7.5", next)?
+        assert validated == next
+    }
+
+    let del_body = r#"{"recoveryId":"https://myvault.vault.azure.net/deletedsecrets/GetDeletedSecretTest","deletedDate":1493938433,"scheduledPurgeDate":1501714433,"id":"https://myvault.vault.azure.net/secrets/GetDeletedSecretTest/b595353d9c39413d80626575b3b5d865","attributes":{"enabled":true,"created":1493938433,"updated":1493938433,"recoveryLevel":"Recoverable+Purgeable"}}"#
+    let del_reply = azure.core.HttpResponse { status: 200, headers: [], body: std.bytes.of_str(del_body) }
+    provide {
+        FixedRespTransport(.Delete, "https://myvault.vault.azure.net/secrets/GetDeletedSecretTest?api-version=7.5", del_reply)
+        azure.core.TokenCredential.Static("dummy-ms-fixture-token", 4_000_000_000)
+        azure.core.Endpoint.Static("https://myvault.vault.azure.net")
+        azure.core.RetryConfig.None
+        azure.core.Clock.Fixed(1_700_000_000)
+        azure.core.Random.Constant(0)
+    } {
+        let deleted = azure.keyvault.secrets.delete_secret(azure.keyvault.secrets.DeleteSecretRequest {
+            secret_name: "GetDeletedSecretTest"
+        })?
+        assert deleted.recovery_id == .Some("https://myvault.vault.azure.net/deletedsecrets/GetDeletedSecretTest")
+        assert deleted.deleted_date == .Some(1493938433)
+        assert deleted.scheduled_purge_date == .Some(1501714433)
+    }
+}
+
+test "Microsoft fixture: Storage Blob & Queue canonical XML response decoding" {
+    let blob_xml = r#"<?xml version="1.0" encoding="utf-8"?><EnumerationResults ServiceEndpoint="https://myaccount.blob.core.windows.net/" ContainerName="mycontainer"><Blobs><Blob><Name>blob1.txt</Name><Properties><Creation-Time>Wed, 15 Apr 2020 00:00:00 GMT</Creation-Time><Last-Modified>Wed, 15 Apr 2020 00:00:00 GMT</Last-Modified><Etag>0x8D7E0D3D4A5B6C7</Etag><Content-Length>1024</Content-Length><Content-Type>text/plain</Content-Type><BlobType>BlockBlob</BlobType></Properties></Blob></Blobs><NextMarker /></EnumerationResults>"#
+    let blob_reply = azure.core.HttpResponse { status: 200, headers: [], body: std.bytes.of_str(blob_xml) }
+    provide {
+        FixedRespTransport(.Get, "https://myaccount.blob.core.windows.net/mycontainer?restype=container&comp=list", blob_reply)
+        azure.core.TokenCredential.Static("dummy-ms-fixture-token", 4_000_000_000)
+        azure.core.Endpoint.Static("https://myaccount.blob.core.windows.net")
+        azure.core.RetryConfig.None
+        azure.core.Clock.Fixed(1_700_000_000)
+        azure.core.Random.Constant(0)
+    } {
+        let res = azure.storage.blob.list_blobs(azure.storage.blob.ListBlobsRequest { container: "mycontainer" })?
+        assert res.blobs.len() == 1
+        assert res.blobs[0].name == "blob1.txt"
+        assert res.blobs[0].content_length == .Some(1024)
+        assert res.blobs[0].content_type == .Some("text/plain")
+        assert res.next_marker.is_none()
+    }
+
+    let queue_xml = r#"<?xml version="1.0" encoding="utf-8"?><QueueMessagesList><QueueMessage><MessageId>5974b586-0df3-4e2d-ad0c-18e3892bfca2</MessageId><InsertionTime>Fri, 09 Oct 2009 21:04:30 GMT</InsertionTime><ExpirationTime>Fri, 16 Oct 2009 21:04:30 GMT</ExpirationTime><PopReceipt>YzQ4Yzg1MDItYTc0Ny00OWNjLTkxYTUtZGM0MDFiZDAwYzEw</PopReceipt><TimeNextVisible>Fri, 09 Oct 2009 23:29:20 GMT</TimeNextVisible><DequeueCount>1</DequeueCount><MessageText>PHRlc3Q+dGhpcyBpcyBhIHRlc3QgbWVzc2FnZTwvdGVzdD4=</MessageText></QueueMessage></QueueMessagesList>"#
+    let queue_reply = azure.core.HttpResponse { status: 200, headers: [], body: std.bytes.of_str(queue_xml) }
+    provide {
+        FixedRespTransport(.Get, "https://myaccount.queue.core.windows.net/myqueue/messages", queue_reply)
+        azure.core.TokenCredential.Static("dummy-ms-fixture-token", 4_000_000_000)
+        azure.core.Endpoint.Static("https://myaccount.queue.core.windows.net")
+        azure.core.RetryConfig.None
+        azure.core.Clock.Fixed(1_700_000_000)
+        azure.core.Random.Constant(0)
+    } {
+        let msgs = azure.storage.queue.dequeue_messages(azure.storage.queue.DequeueMessagesRequest { queue: "myqueue" })?
+        assert msgs.len() == 1
+        assert msgs[0].message_id == "5974b586-0df3-4e2d-ad0c-18e3892bfca2"
+        assert msgs[0].pop_receipt == "YzQ4Yzg1MDItYTc0Ny00OWNjLTkxYTUtZGM0MDFiZDAwYzEw"
+        assert msgs[0].dequeue_count == .Some(1)
+    }
+}

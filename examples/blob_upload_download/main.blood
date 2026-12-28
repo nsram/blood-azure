@@ -1,0 +1,72 @@
+namespace azure.examples.blob_upload_download
+
+/// Creates a container, uploads a blob, downloads it back, and verifies byte-for-byte equality.
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        let .Some(endpoint) = std.sys.Env.var("AZURE_STORAGE_ENDPOINT") else {
+            std.sys.Stdio.eprintln("error: set AZURE_STORAGE_ENDPOINT (e.g. http://127.0.0.1:10000/devstoreaccount1 or https://<acct>.blob.core.windows.net)")
+            return 2
+        }
+        let container = std.sys.Env.var("AZURE_STORAGE_CONTAINER") ?? "blood-azure-example"
+        let blob_name = std.sys.Env.var("AZURE_STORAGE_BLOB") ?? "hello.txt"
+        let token_opt = std.sys.Env.var("AZURE_ACCESS_TOKEN")
+        let payload = std.bytes.of_str("hello from blood-azure")
+        let transport_cfg = azure.transport.TransportConfig {}
+
+        let res = try {
+            provide {
+                azure.transport.Native
+                azure.transport.CurlTransport(transport_cfg)
+                azure.core.Clock.Live
+                azure.core.Random.System
+                azure.core.RetryConfig.Default
+                azure.core.Endpoint.Static(endpoint)
+                azure.identity.ProcessRunner.Live
+            } {
+                match token_opt {
+                    .Some(tok) => provide { azure.core.TokenCredential.Static(tok, 4_000_000_000) } {
+                        if (try azure.storage.blob.create_container(azure.storage.blob.CreateContainerRequest { container: container.clone() })) is .Err(ce) { if ce.status != 409 { fail ce } }
+                        let _ = azure.storage.blob.upload_blob(azure.storage.blob.UploadBlobRequest {
+                            container: container.clone()
+                            blob: blob_name.clone()
+                            content_type: .Some("text/plain")
+                            body: payload.clone()
+                        })?
+                        azure.storage.blob.download_blob(azure.storage.blob.DownloadBlobRequest {
+                            container: container.clone()
+                            blob: blob_name.clone()
+                        })?
+                    }
+                    .None => provide { azure.identity.AzureCliCredential(azure.identity.AzureCliConfig {}) } {
+                        if (try azure.storage.blob.create_container(azure.storage.blob.CreateContainerRequest { container: container.clone() })) is .Err(ce) { if ce.status != 409 { fail ce } }
+                        let _ = azure.storage.blob.upload_blob(azure.storage.blob.UploadBlobRequest {
+                            container: container.clone()
+                            blob: blob_name.clone()
+                            content_type: .Some("text/plain")
+                            body: payload.clone()
+                        })?
+                        azure.storage.blob.download_blob(azure.storage.blob.DownloadBlobRequest {
+                            container: container.clone()
+                            blob: blob_name.clone()
+                        })?
+                    }
+                }
+            }
+        }
+
+        match res {
+            .Ok(dl) => {
+                if dl.body != payload {
+                    std.sys.Stdio.eprintln("error: downloaded blob bytes did not match uploaded payload")
+                    return 1
+                }
+                if (try std.sys.Stdio.write_out(std.bytes.of_str("blob round-trip ok (${dl.body.len()} bytes)\n").view_of())).is_err() { return 1 }
+                0
+            }
+            .Err(e) => {
+                std.sys.Stdio.eprintln("azure.storage.blob error (${e.status}): ${e.message}")
+                1
+            }
+        }
+    }
+}

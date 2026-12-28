@@ -1,0 +1,149 @@
+namespace azure.identity
+
+/// Captured result of invoking a local CLI process.
+@derive(Eq)
+pub struct ProcessOutput {
+    pub exit_code: i32
+    pub stdout: str
+    pub stderr: str
+}
+
+/// Injectable process execution service so AzureCliCredential is 100% unit-testable offline.
+pub service ProcessRunner {
+    fn run(program: str, args: Vec<str>) -> ProcessOutput fails { azure.core.AzureError }
+}
+
+/// Live OS process runner layer backed by std.sys.Process.
+pub layer ProcessRunner.Live: ProcessRunner needs { std.sys.Process } {
+    fn run(program: str, args: Vec<str>) -> ProcessOutput fails { azure.core.AzureError } {
+        let cmd = std.sys.Command {
+            program: program.clone()
+            args: args.clone()
+            cwd: ""
+            stdout: std.sys.Stream.Capture
+            stderr: std.sys.Stream.Capture
+            timeout_ns: 30_000_000_000
+        }
+        let out = try {
+            std.sys.Process.run_status(cmd)?
+        } catch {
+            _ => fail azure.core.AzureError {
+                kind: .Auth
+                code: .Some("CliNotFound")
+                message: "Failed to invoke Azure CLI '${program}'"
+            }
+        }
+        let code: i32 = match out.status {
+            .Code { code } => code.to_i32()
+            .Signal { number } => 0 - number.to_i32()
+            .Unknown => -1
+        }
+        ProcessOutput {
+            exit_code: code
+            stdout: out.stdout
+            stderr: out.stderr
+        }
+    }
+}
+
+/// Configuration for AzureCliCredential.
+pub struct AzureCliConfig {
+    pub program: str = "az"
+    pub refresh_skew_s: i64 = 300
+}
+
+@derive(std.Json)
+priv struct AzCliTokenJson {
+    @std.Json(rename: "accessToken", omit_empty: true)
+    pub access_token: Option<str> = .None
+    @std.Json(rename: "expires_on", omit_empty: true)
+    pub expires_on: Option<i64> = .None
+}
+
+/// TokenCredential layer that shells out to 'az account get-access-token --scope <scope> --output json'
+/// via ProcessRunner and caches tokens per scope with azure.core.Clock.
+/// Never includes stdout or access tokens in error messages.
+pub layer AzureCliCredential(cfg: AzureCliConfig): azure.core.TokenCredential
+    needs { ProcessRunner, azure.core.Clock } {
+    let cache: std.sync.Mutex<TokenCache> = std.sync.Mutex.new(new_token_cache())
+
+    fn get_token(scope: str) -> azure.core.AccessToken fails { azure.core.AzureError } {
+        let now = azure.core.Clock.now_unix_s()
+        let hit = cache.with { mut c => cache_get(c, scope, now, cfg.refresh_skew_s) }
+        if hit is .Some(tok) {
+            return tok
+        }
+
+        let args: Vec<str> = [
+            "account",
+            "get-access-token",
+            "--scope",
+            scope.clone(),
+            "--output",
+            "json",
+        ]
+        let out = ProcessRunner.run(cfg.program, args)?
+        if out.exit_code != 0 {
+            let reason = if out.stderr.trim().is_empty() {
+                "Azure CLI exited with status ${out.exit_code}"
+            } else {
+                "Azure CLI exited with status ${out.exit_code}: ${out.stderr.trim()}"
+            }
+            fail azure.core.AzureError {
+                kind: .Auth
+                code: .Some("AzureCliError")
+                message: reason
+            }
+        }
+
+        let parsed = try std.json.decode<AzCliTokenJson>(out.stdout)
+        let cli_tok = match parsed {
+            .Ok(v) => v
+            .Err(_) => fail azure.core.AzureError {
+                kind: .Auth
+                code: .Some("MalformedCliOutput")
+                message: "Azure CLI returned malformed JSON"
+            }
+        }
+
+        let .Some(token_str) = cli_tok.access_token else {
+            fail azure.core.AzureError {
+                kind: .Auth
+                code: .Some("MalformedCliOutput")
+                message: "Azure CLI JSON output missing accessToken"
+            }
+        }
+        if token_str.is_empty() {
+            fail azure.core.AzureError {
+                kind: .Auth
+                code: .Some("MalformedCliOutput")
+                message: "Azure CLI returned empty accessToken"
+            }
+        }
+        let .Some(exp) = cli_tok.expires_on else {
+            fail azure.core.AzureError {
+                kind: .Auth
+                code: .Some("MalformedCliOutput")
+                message: "Azure CLI JSON output missing expires_on"
+            }
+        }
+        if exp <= now {
+            fail azure.core.AzureError {
+                kind: .Auth
+                code: .Some("ExpiredToken")
+                message: "Azure CLI returned an already-expired token"
+            }
+        }
+
+        let access = azure.core.AccessToken {
+            token: token_str
+            expires_on_unix_s: exp
+        }
+        let stored = azure.core.AccessToken {
+            token: access.token.clone()
+            expires_on_unix_s: exp
+        }
+        cache.with { mut c => cache_put(mut c, scope, stored) }
+        access
+    }
+}

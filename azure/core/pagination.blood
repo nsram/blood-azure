@@ -1,0 +1,118 @@
+namespace azure.core
+
+/// Normalized URL origin (lowercase scheme + lowercase host[:port]).
+@derive(Eq)
+pub struct ParsedOrigin {
+    pub scheme: str
+    pub authority: str
+}
+
+priv fn to_ascii_lower_str(s: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(s.len())
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if b >= 65 && b <= 90 {
+            out.push_byte(b + 32)
+        } else {
+            out.push_byte(b)
+        }
+    }
+    out.to_str() ?? ""
+}
+
+priv fn has_ctl_or_space(s: str) -> bool {
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if b <= 32 || b >= 127 {
+            return true
+        }
+    }
+    false
+}
+
+/// Parses and validates the origin (scheme + authority) of an HTTP/HTTPS URL.
+pub fn parse_origin(url: str) -> ParsedOrigin fails { AzureError } {
+    if url.is_empty() || has_ctl_or_space(url) {
+        fail AzureError {
+            kind: .Config
+            code: .Some("InvalidUrl")
+            message: "URL is empty or contains invalid characters"
+        }
+    }
+    let sep = try url.find("://")
+    let sep_idx: u64 = match sep {
+        .Ok(idx) => idx
+        .Err(_) => fail AzureError {
+            kind: .Config
+            code: .Some("InvalidUrl")
+            message: "URL is missing scheme separator"
+        }
+    }
+    let scheme = to_ascii_lower_str(url[0..sep_idx].clone())
+    if scheme != "http" && scheme != "https" {
+        fail AzureError {
+            kind: .Config
+            code: .Some("InvalidUrl")
+            message: "Unsupported URL scheme (only http and https are allowed)"
+        }
+    }
+    let rest_start = sep_idx + 3
+    if rest_start >= url.len() {
+        fail AzureError {
+            kind: .Config
+            code: .Some("InvalidUrl")
+            message: "URL is missing host"
+        }
+    }
+    let end_idx: u64 = url.len()
+    for i in rest_start..url.len() {
+        let b = url.byte(i)
+        if b == 47 || b == 63 || b == 35 {
+            end_idx = i
+            break
+        }
+    }
+    let raw_auth = url[rest_start..end_idx].clone()
+    if raw_auth.is_empty() || raw_auth.contains("@") {
+        fail AzureError {
+            kind: .Config
+            code: .Some("InvalidUrl")
+            message: "URL authority is empty or contains disallowed userinfo"
+        }
+    }
+    let lower_auth = to_ascii_lower_str(raw_auth)
+    let norm_auth = if scheme == "https" && lower_auth.ends_with(":443") && lower_auth.len() > 4 {
+        lower_auth[0..(lower_auth.len() - 4)].clone()
+    } else if scheme == "http" && lower_auth.ends_with(":80") && lower_auth.len() > 3 {
+        lower_auth[0..(lower_auth.len() - 3)].clone()
+    } else {
+        lower_auth
+    }
+    ParsedOrigin {
+        scheme
+        authority: norm_auth
+    }
+}
+
+/// Validates that an ARM nextLink continuation URL matches the exact scheme and host
+/// (origin) of the initial endpoint before forwarding any Authorization bearer token.
+/// Rejects untrusted hosts, port mismatches, and https-to-http downgrades.
+pub fn validate_next_link(initial_url: str, next_link: str) -> str fails { AzureError } {
+    let init_origin = parse_origin(initial_url)?
+    let next_origin = parse_origin(next_link)?
+    if init_origin.scheme != next_origin.scheme {
+        fail AzureError {
+            kind: .Config
+            code: .Some("UntrustedNextLink")
+            message: "Refused nextLink with mismatched URL scheme"
+        }
+    }
+    if init_origin.authority != next_origin.authority {
+        fail AzureError {
+            kind: .Config
+            code: .Some("UntrustedNextLink")
+            message: "Refused nextLink pointing to untrusted host"
+        }
+    }
+    next_link.clone()
+}

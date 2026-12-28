@@ -1,0 +1,141 @@
+namespace azure.examples.vertical_slice
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        if args.len() < 1 {
+            std.sys.Stdio.eprintln("usage: vertical_slice <mock_base_url>")
+            return 2
+        }
+        let base_url = args[0].clone()
+        let sub_id = "00000000-0000-0000-0000-000000000001"
+
+        let transport_cfg = azure.transport.TransportConfig {
+            connect_timeout_ms: 2_000
+            total_timeout_ms: 5_000
+            max_response_bytes: 16_384
+            verify_tls: true
+        }
+        let cred_cfg = azure.identity.ClientSecretConfig {
+            tenant_id: "mock-tenant-1"
+            client_id: "mock-client-1"
+            client_secret: "mock-secret-never-logged"
+            authority_host: base_url.clone()
+            refresh_skew_s: 300
+        }
+
+        let res = try {
+            provide {
+                azure.transport.Native
+                azure.transport.CurlTransport(transport_cfg)
+                azure.core.Clock.Live
+                azure.core.Random.System
+                azure.core.RetryConfig.Default
+                azure.core.Endpoint.Static(base_url.clone())
+                azure.identity.ClientSecretCredential(cred_cfg)
+            } {
+                // 1. ResourceGroups_Get (happy path)
+                let rg = azure.resources.get_resource_group(azure.resources.GetResourceGroupRequest {
+                    subscription_id: sub_id.clone()
+                    resource_group_name: "rg-demo"
+                })?
+                if rg.name != .Some("rg-demo") || rg.location != "eastus" {
+                    fail azure.core.AzureError { kind: .Service, message: "unexpected rg-demo payload" }
+                }
+
+                // 2. ResourceGroups_List 2-page nextLink pagination (3 items total)
+                let all_rgs = azure.resources.list_resource_groups_all(
+                    azure.resources.ListResourceGroupsRequest { subscription_id: sub_id.clone() },
+                    5,
+                )?
+                if all_rgs.len() != 3 {
+                    fail azure.core.AzureError { kind: .Service, message: "expected 3 paginated resource groups" }
+                }
+                if all_rgs[0].name != .Some("rg-page1-a") || all_rgs[2].name != .Some("rg-page2-c") {
+                    fail azure.core.AzureError { kind: .Service, message: "unexpected paginated item order" }
+                }
+
+                // 3. Transient HTTP 429 retry (succeeds on attempt 2)
+                let retried = azure.resources.get_resource_group(azure.resources.GetResourceGroupRequest {
+                    subscription_id: sub_id.clone()
+                    resource_group_name: "rg-retry"
+                })?
+                if retried.name != .Some("rg-retry") {
+                    fail azure.core.AzureError { kind: .Service, message: "unexpected rg-retry payload" }
+                }
+
+                // 4. HTTP 404 ResourceGroupNotFound
+                let r404 = try azure.resources.get_resource_group(azure.resources.GetResourceGroupRequest {
+                    subscription_id: sub_id.clone()
+                    resource_group_name: "rg-notfound"
+                })
+                match r404 {
+                    .Err(e) => {
+                        if e.kind != .Service || e.status != 404 || e.code != .Some("ResourceGroupNotFound") {
+                            fail azure.core.AzureError { kind: .Service, message: "404 error mismatch" }
+                        }
+                    }
+                    .Ok(_) => fail azure.core.AzureError { kind: .Service, message: "expected 404 error" }
+                }
+
+                // 5. HTTP 401 AuthenticationFailed
+                let r401 = try azure.resources.get_resource_group(azure.resources.GetResourceGroupRequest {
+                    subscription_id: sub_id.clone()
+                    resource_group_name: "rg-unauth"
+                })
+                match r401 {
+                    .Err(e) => {
+                        if e.kind != .Auth || e.status != 401 || e.code != .Some("AuthenticationFailed") {
+                            fail azure.core.AzureError { kind: .Service, message: "401 error mismatch" }
+                        }
+                    }
+                    .Ok(_) => fail azure.core.AzureError { kind: .Service, message: "expected 401 error" }
+                }
+
+                // 6. Malicious nextLink to https://evil.example/steal rejected before transport
+                let revil = try azure.resources.list_resource_groups_all(
+                    azure.resources.ListResourceGroupsRequest {
+                        subscription_id: sub_id.clone()
+                        filter: .Some("evil")
+                    },
+                    5,
+                )
+                match revil {
+                    .Err(e) => {
+                        if e.kind != .Config || e.code != .Some("UntrustedNextLink") {
+                            fail azure.core.AzureError { kind: .Service, message: "untrusted nextLink mismatch" }
+                        }
+                    }
+                    .Ok(_) => fail azure.core.AzureError { kind: .Service, message: "expected UntrustedNextLink error" }
+                }
+
+                // 7. Oversized response exceeding max_response_bytes (16 KiB) rejected cleanly
+                let rhuge = try azure.resources.get_resource_group(azure.resources.GetResourceGroupRequest {
+                    subscription_id: sub_id.clone()
+                    resource_group_name: "rg-huge"
+                })
+                match rhuge {
+                    .Err(e) => {
+                        if e.kind != .Transport || e.code != .Some("ResponseTooLarge") {
+                            fail azure.core.AzureError { kind: .Service, message: "ResponseTooLarge mismatch" }
+                        }
+                    }
+                    .Ok(_) => fail azure.core.AzureError { kind: .Service, message: "expected ResponseTooLarge error" }
+                }
+            }
+        }
+
+        match res {
+            .Ok(_) => {
+                match (try std.sys.Stdio.write_out(std.bytes.of_str("vertical_slice: ALL 7 E2E CHECKS PASSED\n").view_of())) {
+                    .Ok(_) => 0
+                    .Err(_) => 1
+                }
+            }
+            .Err(e) => {
+                std.sys.Stdio.eprintln("vertical_slice FAILED: ${e.message}")
+                1
+            }
+        }
+    }
+}

@@ -1,0 +1,429 @@
+namespace azure.conformance.differential
+
+@derive(std.Json)
+pub struct WireHeader {
+    pub name: str
+    pub value: str
+}
+
+@derive(std.Json)
+pub struct CapturedOp {
+    pub operation_id: str
+    pub service: str
+    pub method: str
+    pub url: str
+    pub scope: str
+    pub headers: Vec<WireHeader>
+    pub body: str
+    pub decoded_ok: bool
+    pub decoded_summary: str
+}
+
+@derive(std.Json)
+pub struct CapturedPagination {
+    pub name: str
+    pub total_items: u64
+    pub page_requests: u64
+}
+
+@derive(std.Json)
+pub struct CapturedError {
+    pub name: str
+    pub kind: str
+    pub status: u16
+    pub code: str
+}
+
+@derive(std.Json)
+pub struct DifferentialReport {
+    pub operations: Vec<CapturedOp>
+    pub pagination: Vec<CapturedPagination>
+    pub errors: Vec<CapturedError>
+}
+
+priv fn method_name(m: azure.core.HttpMethod) -> str {
+    match m {
+        .Get => "GET"
+        .Head => "HEAD"
+        .Post => "POST"
+        .Put => "PUT"
+        .Patch => "PATCH"
+        .Delete => "DELETE"
+    }
+}
+
+priv fn error_kind_name(k: azure.core.ErrorKind) -> str {
+    match k {
+        .Service => "Service"
+        .Auth => "Auth"
+        .Transport => "Transport"
+        .Timeout => "Timeout"
+        .Serialization => "Serialization"
+        .Throttled => "Throttled"
+        .Config => "Config"
+        .LongRunningOperation => "LongRunningOperation"
+    }
+}
+
+priv fn redact_headers(hdrs: [azure.core.Header]) -> Vec<WireHeader> {
+    let out: Vec<WireHeader> = []
+    for h in hdrs {
+        let val = if h.name == "Authorization" || h.name == "authorization" {
+            "Bearer <redacted>"
+        } else {
+            h.value.clone()
+        }
+        out.push(WireHeader { name: h.name.clone(), value: val })
+    }
+    out
+}
+
+priv struct CaptureState {
+    pub last_method: str = ""
+    pub last_url: str = ""
+    pub last_scope: str = ""
+    pub last_headers: Vec<WireHeader> = []
+    pub last_body: str = ""
+    pub response_status: u16 = 200
+    pub response_headers: Vec<azure.core.Header> = []
+    pub response_body: Vec<u8> = []
+    pub paged_bodies: Vec<str> = []
+    pub paged_calls: u64 = 0
+}
+
+priv service CaptureStore {
+    fn set_next(status: u16, headers: Vec<azure.core.Header>, body: str)
+    fn set_pages(bodies: Vec<str>)
+    fn record_scope(scope: str)
+    fn record_request(req: azure.core.HttpRequest) -> azure.core.HttpResponse
+    fn take_op(op_id: str, service: str, decoded_ok: bool, decoded_summary: str) -> CapturedOp
+    fn paged_calls() -> u64
+}
+
+priv layer CaptureStore.Mem: CaptureStore {
+    let state: std.sync.Mutex<CaptureState> = std.sync.Mutex.new(CaptureState {})
+
+    fn set_next(status: u16, headers: Vec<azure.core.Header>, body: str) {
+        state.with { mut s =>
+            s.response_status = status
+            s.response_headers = headers.clone()
+            s.response_body = std.bytes.of_str(body)
+            s.paged_bodies = []
+            s.paged_calls = 0
+        }
+    }
+
+    fn set_pages(bodies: Vec<str>) {
+        state.with { mut s =>
+            s.paged_bodies = bodies.clone()
+            s.paged_calls = 0
+            s.response_status = 200
+            s.response_headers = []
+        }
+    }
+
+    fn record_scope(scope: str) {
+        state.with { mut s =>
+            s.last_scope = scope.clone()
+        }
+    }
+
+    fn record_request(req: azure.core.HttpRequest) -> azure.core.HttpResponse {
+        state.with { mut s =>
+            s.last_method = method_name(req.method)
+            s.last_url = req.url.clone()
+            s.last_headers = redact_headers(req.headers.view_of())
+            s.last_body = std.text.from_utf8(req.body.clone()) ?? "<binary>"
+            if s.paged_bodies.len() > 0 {
+                let idx = s.paged_calls
+                s.paged_calls += 1
+                let body_s = if idx < s.paged_bodies.len() { s.paged_bodies[idx].clone() } else { "" }
+                azure.core.HttpResponse {
+                    status: 200
+                    headers: []
+                    body: std.bytes.of_str(body_s)
+                }
+            } else {
+                azure.core.HttpResponse {
+                    status: s.response_status
+                    headers: s.response_headers.clone()
+                    body: s.response_body.clone()
+                }
+            }
+        }
+    }
+
+    fn take_op(op_id: str, service: str, decoded_ok: bool, decoded_summary: str) -> CapturedOp {
+        state.with { mut s =>
+            CapturedOp {
+                operation_id: op_id.clone()
+                service: service.clone()
+                method: s.last_method.clone()
+                url: s.last_url.clone()
+                scope: s.last_scope.clone()
+                headers: s.last_headers.clone()
+                body: s.last_body.clone()
+                decoded_ok
+                decoded_summary: decoded_summary.clone()
+            }
+        }
+    }
+
+    fn paged_calls() -> u64 {
+        state.with { mut s => s.paged_calls }
+    }
+}
+
+priv layer RecordingCredential: azure.core.TokenCredential needs { CaptureStore } {
+    fn get_token(scope: str) -> azure.core.AccessToken fails { azure.core.AzureError } {
+        CaptureStore.record_scope(scope)
+        azure.core.AccessToken {
+            token: "emulator-only-dummy-diff-token"
+            expires_on_unix_s: 4_000_000_000
+        }
+    }
+}
+
+priv layer RecordingTransport: azure.core.Transport needs { CaptureStore } {
+    fn send(req: azure.core.HttpRequest) -> azure.core.HttpResponse fails { azure.core.AzureError } {
+        CaptureStore.record_request(req)
+    }
+}
+
+priv fn make_error(name: str, r: Result<str, azure.core.AzureError>) -> CapturedError {
+    match r {
+        .Err(e) => CapturedError {
+            name: name.clone()
+            kind: error_kind_name(e.kind)
+            status: e.status
+            code: (e.code ?? "").clone()
+        }
+        .Ok(_) => CapturedError { name: name.clone(), kind: "None", status: 0, code: "" }
+    }
+}
+
+pub fn main() -> u8 fails { std.sys.IoError } {
+    provide { std.sys.Host } {
+        let ops: Vec<CapturedOp> = []
+        let pag: Vec<CapturedPagination> = []
+        let errs: Vec<CapturedError> = []
+        let arm_ep = "https://management.azure.com"
+        let blob_ep = "https://acct.blob.core.windows.net"
+        let queue_ep = "https://acct.queue.core.windows.net"
+        let kv_ep = "https://myvault.vault.azure.net"
+
+        provide {
+            CaptureStore.Mem
+            RecordingCredential
+            RecordingTransport
+            azure.core.Clock.Fixed(1_700_000_000)
+            azure.core.Random.Constant(0)
+        } {
+            // --- 1. azure.resources (6 ops + pagination + ARM 404 error) ---
+            provide { azure.core.Endpoint.Static(arm_ep), azure.core.RetryConfig.None } {
+                CaptureStore.set_next(200, [], r#"{"value":[{"id":"/subscriptions/sub-1/resourceGroups/rg-demo","name":"rg-demo","location":"eastus"}]}"#)
+                let r1 = try azure.resources.list_resource_groups(azure.resources.ListResourceGroupsRequest {
+                    subscription_id: "sub-1"
+                    filter: .Some("tagName eq 'env'")
+                    top: .Some(10)
+                })
+                ops.push(CaptureStore.take_op("ResourceGroups_List", "azure.resources", r1.is_ok(), match r1 { .Ok(v) => "count=${v.value.len()}", .Err(e) => e.message }))
+
+                CaptureStore.set_next(200, [], r#"{"id":"/subscriptions/sub-1/resourceGroups/rg-demo","name":"rg-demo","location":"eastus","properties":{"provisioningState":"Succeeded"}}"#)
+                let r2 = try azure.resources.get_resource_group(azure.resources.GetResourceGroupRequest {
+                    subscription_id: "sub-1"
+                    resource_group_name: "rg-demo"
+                })
+                ops.push(CaptureStore.take_op("ResourceGroups_Get", "azure.resources", r2.is_ok(), match r2 { .Ok(v) => "loc=${v.location}", .Err(e) => e.message }))
+
+                CaptureStore.set_next(201, [], r#"{"id":"/subscriptions/sub-1/resourceGroups/rg-demo","name":"rg-demo","location":"eastus","properties":{"provisioningState":"Succeeded"}}"#)
+                let r3 = try azure.resources.create_or_update_resource_group(azure.resources.CreateOrUpdateResourceGroupRequest {
+                    subscription_id: "sub-1"
+                    resource_group_name: "rg-demo"
+                    body: azure.resources.ResourceGroup { location: "eastus" }
+                })
+                ops.push(CaptureStore.take_op("ResourceGroups_CreateOrUpdate", "azure.resources", r3.is_ok(), match r3 { .Ok(v) => "loc=${v.location}", .Err(e) => e.message }))
+
+                CaptureStore.set_next(200, [], "")
+                let r4 = try azure.resources.delete_resource_group(azure.resources.DeleteResourceGroupRequest {
+                    subscription_id: "sub-1"
+                    resource_group_name: "rg-demo"
+                })
+                ops.push(CaptureStore.take_op("ResourceGroups_Delete", "azure.resources", r4.is_ok(), match r4 { .Ok(v) => "status=${v.status}", .Err(e) => e.message }))
+
+                CaptureStore.set_next(204, [], "")
+                let r5 = try azure.resources.check_resource_group_existence(azure.resources.CheckResourceGroupExistenceRequest {
+                    subscription_id: "sub-1"
+                    resource_group_name: "rg-demo"
+                })
+                ops.push(CaptureStore.take_op("ResourceGroups_CheckExistence", "azure.resources", r5.is_ok(), match r5 { .Ok(v) => "exists=${v}", .Err(e) => e.message }))
+
+                CaptureStore.set_next(200, [], r#"{"value":[{"id":"/subscriptions/sub-1/resourceGroups/rg-demo/providers/Microsoft.Storage/storageAccounts/sa1","name":"sa1","type":"Microsoft.Storage/storageAccounts"}]}"#)
+                let r6 = try azure.resources.list_resources_by_resource_group(azure.resources.ListResourcesByResourceGroupRequest {
+                    subscription_id: "sub-1"
+                    resource_group_name: "rg-demo"
+                    top: .Some(5)
+                })
+                ops.push(CaptureStore.take_op("Resources_ListByResourceGroup", "azure.resources", r6.is_ok(), match r6 { .Ok(v) => "count=${v.value.len()}", .Err(e) => e.message }))
+
+                CaptureStore.set_pages([
+                    r#"{"value":[{"name":"rg-1","location":"eastus"}],"nextLink":"https://management.azure.com/subscriptions/sub-1/resourcegroups?api-version=2025-04-01&skiptoken=p2"}"#,
+                    r#"{"value":[{"name":"rg-2","location":"westus"}]}"#,
+                ])
+                let p_arm = (try azure.resources.list_resource_groups_all(azure.resources.ListResourceGroupsRequest { subscription_id: "sub-1" }, 5)).ok() ?? []
+                pag.push(CapturedPagination { name: "arm_next_link", total_items: p_arm.len(), page_requests: CaptureStore.paged_calls() })
+
+                CaptureStore.set_next(404, [], r#"{"error":{"code":"ResourceGroupNotFound","message":"Resource group 'missing' could not be found."}}"#)
+                let e1 = try {
+                    let _rg = azure.resources.get_resource_group(azure.resources.GetResourceGroupRequest {
+                        subscription_id: "sub-1"
+                        resource_group_name: "missing"
+                    })?
+                    "ok"
+                }
+                errs.push(make_error("arm_404_json", e1))
+            }
+
+            // --- 2. azure.storage.blob (7 ops + pagination + Blob 409 XML error) ---
+            provide { azure.core.Endpoint.Static(blob_ep), azure.core.RetryConfig.None } {
+                CaptureStore.set_next(201, [azure.core.Header { name: "ETag", value: "\"0x1\"" }, azure.core.Header { name: "x-ms-request-id", value: "rid-1" }], "")
+                let b1 = try azure.storage.blob.create_container(azure.storage.blob.CreateContainerRequest { container: "mycontainer" })
+                ops.push(CaptureStore.take_op("Container_Create", "azure.storage.blob", b1.is_ok(), match b1 { .Ok(v) => "etag=${v.etag ?? ""}", .Err(e) => e.message }))
+
+                CaptureStore.set_next(202, [azure.core.Header { name: "x-ms-request-id", value: "rid-2" }], "")
+                let b2 = try azure.storage.blob.delete_container(azure.storage.blob.DeleteContainerRequest { container: "mycontainer" })
+                ops.push(CaptureStore.take_op("Container_Delete", "azure.storage.blob", b2.is_ok(), match b2 { .Ok(v) => "rid=${v.request_id ?? ""}", .Err(e) => e.message }))
+
+                CaptureStore.set_next(200, [], r#"<?xml version="1.0" encoding="utf-8"?><EnumerationResults><Containers><Container><Name>app-1</Name><Properties><Etag>0x1</Etag></Properties></Container></Containers><NextMarker/></EnumerationResults>"#)
+                let b3 = try azure.storage.blob.list_containers(azure.storage.blob.ListContainersRequest { prefix: .Some("app-"), max_results: .Some(10) })
+                ops.push(CaptureStore.take_op("Service_ListContainersSegment", "azure.storage.blob", b3.is_ok(), match b3 { .Ok(v) => "count=${v.containers.len()}", .Err(e) => e.message }))
+
+                CaptureStore.set_next(201, [azure.core.Header { name: "ETag", value: "\"0x2\"" }], "")
+                let b4 = try azure.storage.blob.upload_blob(azure.storage.blob.UploadBlobRequest {
+                    container: "mycontainer"
+                    blob: "hello.bin"
+                    content_type: .Some("application/octet-stream")
+                    body: std.bytes.of_str("hello-blob")
+                })
+                ops.push(CaptureStore.take_op("BlockBlob_Upload", "azure.storage.blob", b4.is_ok(), match b4 { .Ok(v) => "etag=${v.etag ?? ""}", .Err(e) => e.message }))
+
+                CaptureStore.set_next(200, [azure.core.Header { name: "Content-Type", value: "application/octet-stream" }], "hello-blob")
+                let b5 = try azure.storage.blob.download_blob(azure.storage.blob.DownloadBlobRequest { container: "mycontainer", blob: "hello.bin" })
+                ops.push(CaptureStore.take_op("Blob_Download", "azure.storage.blob", b5.is_ok(), match b5 { .Ok(v) => "len=${v.body.len()}", .Err(e) => e.message }))
+
+                CaptureStore.set_next(202, [azure.core.Header { name: "x-ms-request-id", value: "rid-3" }], "")
+                let b6 = try azure.storage.blob.delete_blob(azure.storage.blob.DeleteBlobRequest { container: "mycontainer", blob: "hello.bin" })
+                ops.push(CaptureStore.take_op("Blob_Delete", "azure.storage.blob", b6.is_ok(), match b6 { .Ok(v) => "rid=${v.request_id ?? ""}", .Err(e) => e.message }))
+
+                CaptureStore.set_next(200, [], r#"<?xml version="1.0" encoding="utf-8"?><EnumerationResults><Blobs><Blob><Name>logs/a.txt</Name><Properties><Content-Length>12</Content-Length></Properties></Blob></Blobs><NextMarker/></EnumerationResults>"#)
+                let b7 = try azure.storage.blob.list_blobs(azure.storage.blob.ListBlobsRequest { container: "mycontainer", prefix: .Some("logs/"), max_results: .Some(20) })
+                ops.push(CaptureStore.take_op("Container_ListBlobFlatSegment", "azure.storage.blob", b7.is_ok(), match b7 { .Ok(v) => "count=${v.blobs.len()}", .Err(e) => e.message }))
+
+                CaptureStore.set_pages([
+                    r#"<?xml version="1.0" encoding="utf-8"?><EnumerationResults><Containers><Container><Name>c1</Name></Container></Containers><NextMarker>m2</NextMarker></EnumerationResults>"#,
+                    r#"<?xml version="1.0" encoding="utf-8"?><EnumerationResults><Containers><Container><Name>c2</Name></Container></Containers><NextMarker/></EnumerationResults>"#,
+                ])
+                let p_blob = (try azure.storage.blob.list_containers_all(azure.storage.blob.ListContainersRequest {}, 5)).ok() ?? []
+                pag.push(CapturedPagination { name: "storage_next_marker", total_items: p_blob.len(), page_requests: CaptureStore.paged_calls() })
+
+                CaptureStore.set_next(409, [azure.core.Header { name: "x-ms-error-code", value: "ContainerAlreadyExists" }], r#"<?xml version="1.0" encoding="utf-8"?><Error><Code>ContainerAlreadyExists</Code><Message>The specified container already exists.</Message></Error>"#)
+                let e3 = try {
+                    let _c = azure.storage.blob.create_container(azure.storage.blob.CreateContainerRequest { container: "dup" })?
+                    "ok"
+                }
+                errs.push(make_error("blob_409_xml", e3))
+            }
+
+            // --- 3. azure.storage.queue (7 ops + Queue 404 XML error) ---
+            provide { azure.core.Endpoint.Static(queue_ep), azure.core.RetryConfig.None } {
+                CaptureStore.set_next(201, [azure.core.Header { name: "x-ms-request-id", value: "q-1" }], "")
+                let q1 = try azure.storage.queue.create_queue(azure.storage.queue.CreateQueueRequest { queue: "jobs" })
+                ops.push(CaptureStore.take_op("Queue_Create", "azure.storage.queue", q1.is_ok(), match q1 { .Ok(v) => "rid=${v.request_id ?? ""}", .Err(e) => e.message }))
+
+                CaptureStore.set_next(204, [azure.core.Header { name: "x-ms-request-id", value: "q-2" }], "")
+                let q2 = try azure.storage.queue.delete_queue(azure.storage.queue.DeleteQueueRequest { queue: "jobs" })
+                ops.push(CaptureStore.take_op("Queue_Delete", "azure.storage.queue", q2.is_ok(), match q2 { .Ok(v) => "rid=${v.request_id ?? ""}", .Err(e) => e.message }))
+
+                CaptureStore.set_next(200, [], r#"<?xml version="1.0" encoding="utf-8"?><EnumerationResults><Queues><Queue><Name>job-1</Name></Queue></Queues><NextMarker/></EnumerationResults>"#)
+                let q3 = try azure.storage.queue.list_queues(azure.storage.queue.ListQueuesRequest { prefix: .Some("job-"), max_results: .Some(10) })
+                ops.push(CaptureStore.take_op("Service_ListQueuesSegment", "azure.storage.queue", q3.is_ok(), match q3 { .Ok(v) => "count=${v.queues.len()}", .Err(e) => e.message }))
+
+                CaptureStore.set_next(201, [], r#"<?xml version="1.0" encoding="utf-8"?><QueueMessagesList><QueueMessage><MessageId>msg-1</MessageId><PopReceipt>pop-abc</PopReceipt></QueueMessage></QueueMessagesList>"#)
+                let q4 = try azure.storage.queue.enqueue_message(azure.storage.queue.EnqueueMessageRequest {
+                    queue: "jobs"
+                    visibility_timeout: .Some(5)
+                    message_ttl: .Some(600)
+                    message_text: "<hello> & \"world\""
+                })
+                ops.push(CaptureStore.take_op("Messages_Enqueue", "azure.storage.queue", q4.is_ok(), match q4 { .Ok(v) => "id=${v.message_id}", .Err(e) => e.message }))
+
+                CaptureStore.set_next(200, [], r#"<?xml version="1.0" encoding="utf-8"?><QueueMessagesList><QueueMessage><MessageId>msg-1</MessageId><PopReceipt>pop-abc</PopReceipt><DequeueCount>1</DequeueCount><MessageText>&lt;hello&gt; &amp; &quot;world&quot;</MessageText></QueueMessage></QueueMessagesList>"#)
+                let q5 = try azure.storage.queue.dequeue_messages(azure.storage.queue.DequeueMessagesRequest { queue: "jobs", num_of_messages: .Some(2), visibility_timeout: .Some(30) })
+                ops.push(CaptureStore.take_op("Messages_Dequeue", "azure.storage.queue", q5.is_ok(), match q5 { .Ok(v) => "count=${v.len()}", .Err(e) => e.message }))
+
+                CaptureStore.set_next(200, [], r#"<?xml version="1.0" encoding="utf-8"?><QueueMessagesList><QueueMessage><MessageId>msg-1</MessageId><DequeueCount>1</DequeueCount><MessageText>hi</MessageText></QueueMessage></QueueMessagesList>"#)
+                let q6 = try azure.storage.queue.peek_messages(azure.storage.queue.PeekMessagesRequest { queue: "jobs", num_of_messages: .Some(2) })
+                ops.push(CaptureStore.take_op("Messages_Peek", "azure.storage.queue", q6.is_ok(), match q6 { .Ok(v) => "count=${v.len()}", .Err(e) => e.message }))
+
+                CaptureStore.set_next(204, [azure.core.Header { name: "x-ms-request-id", value: "q-3" }], "")
+                let q7 = try azure.storage.queue.delete_message(azure.storage.queue.DeleteMessageRequest { queue: "jobs", message_id: "msg-1", pop_receipt: "pop-abc" })
+                ops.push(CaptureStore.take_op("MessageId_Delete", "azure.storage.queue", q7.is_ok(), match q7 { .Ok(v) => "rid=${v.request_id ?? ""}", .Err(e) => e.message }))
+
+                CaptureStore.set_next(404, [azure.core.Header { name: "x-ms-error-code", value: "QueueNotFound" }], r#"<?xml version="1.0" encoding="utf-8"?><Error><Code>QueueNotFound</Code><Message>The specified queue does not exist.</Message></Error>"#)
+                let e4 = try {
+                    let _q = azure.storage.queue.delete_queue(azure.storage.queue.DeleteQueueRequest { queue: "missing" })?
+                    "ok"
+                }
+                errs.push(make_error("queue_404_xml", e4))
+            }
+
+            // --- 4. azure.keyvault.secrets (4 ops + pagination + KeyVault 404 JSON error) ---
+            provide { azure.core.Endpoint.Static(kv_ep), azure.core.RetryConfig.None } {
+                CaptureStore.set_next(200, [], r#"{"value":"s3cr3t","id":"https://myvault.vault.azure.net/secrets/db-pass/v1","contentType":"text/plain"}"#)
+                let k1 = try azure.keyvault.secrets.set_secret(azure.keyvault.secrets.SetSecretRequest {
+                    secret_name: "db-pass"
+                    body: azure.keyvault.secrets.SetSecretParameters {
+                        value: "s3cr3t"
+                        content_type: .Some("text/plain")
+                    }
+                })
+                ops.push(CaptureStore.take_op("SetSecret", "azure.keyvault.secrets", k1.is_ok(), match k1 { .Ok(v) => "id=${v.id ?? ""}", .Err(e) => e.message }))
+
+                CaptureStore.set_next(200, [], r#"{"value":"s3cr3t","id":"https://myvault.vault.azure.net/secrets/db-pass/v1"}"#)
+                let k2 = try azure.keyvault.secrets.get_secret(azure.keyvault.secrets.GetSecretRequest { secret_name: "db-pass", secret_version: .Some("v1") })
+                ops.push(CaptureStore.take_op("GetSecret", "azure.keyvault.secrets", k2.is_ok(), match k2 { .Ok(v) => "val=${v.value ?? ""}", .Err(e) => e.message }))
+
+                CaptureStore.set_next(200, [], r#"{"value":[{"id":"https://myvault.vault.azure.net/secrets/db-pass"}]}"#)
+                let k3 = try azure.keyvault.secrets.get_secrets(azure.keyvault.secrets.GetSecretsRequest { max_results: .Some(25) })
+                ops.push(CaptureStore.take_op("GetSecrets", "azure.keyvault.secrets", k3.is_ok(), match k3 { .Ok(v) => "count=${v.value.len()}", .Err(e) => e.message }))
+
+                CaptureStore.set_next(200, [], r#"{"recoveryId":"https://myvault.vault.azure.net/deletedsecrets/db-pass","id":"https://myvault.vault.azure.net/secrets/db-pass"}"#)
+                let k4 = try azure.keyvault.secrets.delete_secret(azure.keyvault.secrets.DeleteSecretRequest { secret_name: "db-pass" })
+                ops.push(CaptureStore.take_op("DeleteSecret", "azure.keyvault.secrets", k4.is_ok(), match k4 { .Ok(v) => "recovery=${v.recovery_id ?? ""}", .Err(e) => e.message }))
+
+                CaptureStore.set_pages([
+                    r#"{"value":[{"id":"https://myvault.vault.azure.net/secrets/s1"}],"nextLink":"https://myvault.vault.azure.net/secrets?api-version=7.5&skiptoken=p2"}"#,
+                    r#"{"value":[{"id":"https://myvault.vault.azure.net/secrets/s2"}]}"#,
+                ])
+                let p_kv = (try azure.keyvault.secrets.get_secrets_all(azure.keyvault.secrets.GetSecretsRequest {}, 5)).ok() ?? []
+                pag.push(CapturedPagination { name: "keyvault_next_link", total_items: p_kv.len(), page_requests: CaptureStore.paged_calls() })
+
+                CaptureStore.set_next(404, [], r#"{"error":{"code":"SecretNotFound","message":"A secret with (name/id) missing was not found."}}"#)
+                let e2 = try {
+                    let _s = azure.keyvault.secrets.get_secret(azure.keyvault.secrets.GetSecretRequest { secret_name: "missing" })?
+                    "ok"
+                }
+                errs.push(make_error("keyvault_404_json", e2))
+            }
+        }
+
+        let report = DifferentialReport {
+            operations: ops
+            pagination: pag
+            errors: errs
+        }
+        let out = std.json.encode(report)
+        std.sys.Stdio.write_out(std.bytes.of_str("${out}\n").view_of())?
+        0
+    }
+}

@@ -1,0 +1,165 @@
+namespace azure.conformance
+
+priv layer BlobListPaginatedTransport: azure.core.Transport needs { CallCounter } {
+    fn send(req: azure.core.HttpRequest) -> azure.core.HttpResponse fails { azure.core.AzureError } {
+        if azure.core.find_header(req.headers.view_of(), "x-ms-version") != .Some(azure.storage.blob.api_version()) {
+            fail azure.core.AzureError { kind: .Transport, message: "missing x-ms-version" }
+        }
+        let n = CallCounter.next()
+        if n == 1 {
+            let xml = "<?xml version=\"1.0\" encoding=\"utf-8\"?><EnumerationResults><Blobs><Blob><Name>dir/a.bin</Name><Properties><Content-Length>4</Content-Length><Content-Type>application/octet-stream</Content-Type><Etag>\"e1\"</Etag><BlobType>BlockBlob</BlobType></Properties></Blob></Blobs><NextMarker>m2</NextMarker></EnumerationResults>"
+            return azure.core.HttpResponse {
+                status: 200
+                headers: [azure.core.Header { name: "x-ms-request-id", value: "req-b1" }]
+                body: std.bytes.of_str(xml)
+            }
+        }
+        if !req.url.contains("marker=m2") {
+            fail azure.core.AzureError { kind: .Transport, message: "expected marker=m2 in page 2 URL: ${req.url}" }
+        }
+        let xml2 = "<?xml version=\"1.0\" encoding=\"utf-8\"?><EnumerationResults><Blobs><Blob><Name>dir/b.txt</Name><Properties><Content-Length>12</Content-Length><Content-Type>text/plain</Content-Type></Properties></Blob></Blobs><NextMarker /></EnumerationResults>"
+        azure.core.HttpResponse {
+            status: 200
+            headers: [azure.core.Header { name: "x-ms-request-id", value: "req-b2" }]
+            body: std.bytes.of_str(xml2)
+        }
+    }
+}
+
+test "Blob Container_Create and Container_Delete wire checks" {
+    let ep = "https://acct.blob.core.windows.net"
+    let want_url = "https://acct.blob.core.windows.net/my-container?restype=container"
+    let reply = azure.core.HttpResponse {
+        status: 201
+        headers: [
+            azure.core.Header { name: "ETag", value: "\"0x8D\"" },
+            azure.core.Header { name: "x-ms-request-id", value: "req-c1" },
+        ]
+    }
+    provide {
+        azure.core.Endpoint.Static(ep)
+        azure.core.Clock.Fixed(1_700_000_000)
+        azure.core.Random.Constant(0)
+        azure.core.RetryConfig.None
+        azure.core.TokenCredential.Static("blob-tok", 1_900_000_000)
+        FlexMockTransport(.Put, want_url, .Some("x-ms-version"), .Some("2024-08-04"), .None, reply)
+    } {
+        let res = azure.storage.blob.create_container(azure.storage.blob.CreateContainerRequest { container: "my-container" })?
+        assert res.etag == .Some("\"0x8D\"")
+        assert res.request_id == .Some("req-c1")
+    }
+
+    provide {
+        azure.core.Endpoint.Static(ep)
+        azure.core.Clock.Fixed(1_700_000_000)
+        azure.core.Random.Constant(0)
+        azure.core.RetryConfig.None
+        azure.core.TokenCredential.Static("blob-tok", 1_900_000_000)
+        FlexMockTransport(.Delete, want_url, .Some("x-ms-version"), .Some("2024-08-04"), .None, azure.core.HttpResponse { status: 202 })
+    } {
+        let _ = azure.storage.blob.delete_container(azure.storage.blob.DeleteContainerRequest { container: "my-container" })?
+    }
+}
+
+test "Blob upload and download preserve arbitrary binary bytes with NULs" {
+    let ep = "https://acct.blob.core.windows.net"
+    let want_url = "https://acct.blob.core.windows.net/data/sub/raw%20file.bin"
+    let raw_bytes: Vec<u8> = [0, 1, 2, 127, 128, 255, 0, 65]
+    let up_reply = azure.core.HttpResponse {
+        status: 201
+        headers: [
+            azure.core.Header { name: "ETag", value: "\"0x99\"" },
+            azure.core.Header { name: "x-ms-request-id", value: "req-up" },
+        ]
+    }
+    provide {
+        azure.core.Endpoint.Static(ep)
+        azure.core.Clock.Fixed(1_700_000_000)
+        azure.core.Random.Constant(0)
+        azure.core.RetryConfig.None
+        azure.core.TokenCredential.Static("blob-tok", 1_900_000_000)
+        FlexMockTransport(.Put, want_url, .Some("x-ms-blob-type"), .Some("BlockBlob"), .Some(raw_bytes.clone()), up_reply)
+    } {
+        let up = azure.storage.blob.upload_blob(azure.storage.blob.UploadBlobRequest {
+            container: "data"
+            blob: "sub/raw file.bin"
+            body: raw_bytes.clone()
+        })?
+        assert up.etag == .Some("\"0x99\"")
+    }
+
+    let dl_reply = azure.core.HttpResponse {
+        status: 200
+        headers: [
+            azure.core.Header { name: "Content-Type", value: "application/octet-stream" },
+            azure.core.Header { name: "ETag", value: "\"0x99\"" },
+        ]
+        body: raw_bytes.clone()
+    }
+    provide {
+        azure.core.Endpoint.Static(ep)
+        azure.core.Clock.Fixed(1_700_000_000)
+        azure.core.Random.Constant(0)
+        azure.core.RetryConfig.None
+        azure.core.TokenCredential.Static("blob-tok", 1_900_000_000)
+        FlexMockTransport(.Get, want_url, .Some("x-ms-version"), .Some("2024-08-04"), .None, dl_reply)
+    } {
+        let dl = azure.storage.blob.download_blob(azure.storage.blob.DownloadBlobRequest {
+            container: "data"
+            blob: "sub/raw file.bin"
+        })?
+        assert dl.body == raw_bytes
+        assert dl.content_type == .Some("application/octet-stream")
+    }
+}
+
+test "Blob Container_ListBlobFlatSegment NextMarker pagination and XML error" {
+    let ep = "https://acct.blob.core.windows.net"
+    provide {
+        CallCounter.Mem
+        azure.core.Endpoint.Static(ep)
+        azure.core.Clock.Fixed(1_700_000_000)
+        azure.core.Random.Constant(0)
+        azure.core.RetryConfig.None
+        azure.core.TokenCredential.Static("blob-tok", 1_900_000_000)
+        BlobListPaginatedTransport
+    } {
+        let blobs = azure.storage.blob.list_blobs_all(azure.storage.blob.ListBlobsRequest {
+            container: "data"
+            prefix: .Some("dir/")
+        }, 5)?
+        assert blobs.len() == 2
+        assert blobs[0].name == "dir/a.bin"
+        assert blobs[0].content_length == .Some(4)
+        assert blobs[0].deleted == .None
+        assert blobs[1].name == "dir/b.txt"
+    }
+
+    let err_xml = "<?xml version=\"1.0\" encoding=\"utf-8\"?><Error><Code>BlobNotFound</Code><Message>The specified blob does not exist.</Message></Error>"
+    let err_reply = azure.core.HttpResponse {
+        status: 404
+        headers: [
+            azure.core.Header { name: "x-ms-error-code", value: "BlobNotFound" },
+            azure.core.Header { name: "x-ms-request-id", value: "req-404" },
+        ]
+        body: std.bytes.of_str(err_xml)
+    }
+    provide {
+        azure.core.Endpoint.Static(ep)
+        azure.core.Clock.Fixed(1_700_000_000)
+        azure.core.Random.Constant(0)
+        azure.core.RetryConfig.None
+        azure.core.TokenCredential.Static("blob-tok", 1_900_000_000)
+        FlexMockTransport(.Delete, "https://acct.blob.core.windows.net/data/missing.bin", .None, .None, .None, err_reply)
+    } {
+        let r = try azure.storage.blob.delete_blob(azure.storage.blob.DeleteBlobRequest {
+            container: "data"
+            blob: "missing.bin"
+        })
+        assert r.is_err()
+        if r is .Err(e) {
+            assert e.status == 404
+            assert e.code == .Some("BlobNotFound")
+        }
+    }
+}

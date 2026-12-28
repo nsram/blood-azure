@@ -1,0 +1,220 @@
+{
+  "irVersion": "0.1.0",
+  "source": {
+    "repository": "https://github.com/Azure/azure-rest-api-specs",
+    "commit": "699b1cecd72ba8c3fb61586603b1225b0abfcb20",
+    "specPath": "specification/resources/resource-manager/Microsoft.Resources/resources/stable/2025-04-01/resources.json",
+    "apiVersion": "2025-04-01"
+  },
+  "service": {
+    "name": "azure.resources",
+    "namespace": "azure.resources",
+    "provider": "Microsoft.Resources",
+    "plane": "control-plane",
+    "defaultEndpoint": "https://management.azure.com",
+    "authScope": "https://management.azure.com/.default",
+    "protocol": "arm-rest-json"
+  },
+  "errorSchema": {
+    "envelope": "CloudError",
+    "wireFormat": "{ \"error\": { \"code\": \"...\", \"message\": \"...\", \"target\": \"...\" } }",
+    "requestIdHeaders": [
+      "x-ms-request-id",
+      "x-ms-correlation-request-id"
+    ]
+  },
+  "operations": [
+    {
+      "operationId": "ResourceGroups_List",
+      "description": "Gets all the resource groups for a subscription.",
+      "httpMethod": "GET",
+      "pathTemplate": "/subscriptions/{subscriptionId}/resourcegroups",
+      "parameters": [
+        {
+          "name": "api-version",
+          "in": "query",
+          "required": true,
+          "type": "string",
+          "constantValue": "2025-04-01",
+          "description": "The API version to use for this operation."
+        },
+        {
+          "name": "subscriptionId",
+          "in": "path",
+          "required": true,
+          "type": "string",
+          "description": "The ID of the target subscription."
+        },
+        {
+          "name": "$filter",
+          "in": "query",
+          "required": false,
+          "type": "string",
+          "description": "The filter to apply on the operation.  You can filter by tag names and values. For example, to filter for a tag name and value, use $filter=tagName eq 'tag1' and tagValue eq 'Value1'"
+        },
+        {
+          "name": "$top",
+          "in": "query",
+          "required": false,
+          "type": "i32",
+          "description": "The number of results to return. If null is passed, returns all resource groups."
+        }
+      ],
+      "requestBody": null,
+      "responseContentType": "application/json",
+      "responseType": "ResourceGroupListResult",
+      "errorType": "CloudError",
+      "pagination": {
+        "kind": "armNextLink",
+        "nextLinkField": "nextLink",
+        "itemsField": "value"
+      },
+      "lro": null,
+      "idempotent": true
+    },
+    {
+      "operationId": "ResourceGroups_Get",
+      "description": "Gets a resource group.",
+      "httpMethod": "GET",
+      "pathTemplate": "/subscriptions/{subscriptionId}/resourcegroups/{resourceGroupName}",
+      "parameters": [
+        {
+          "name": "api-version",
+          "in": "query",
+          "required": true,
+          "type": "string",
+          "constantValue": "2025-04-01",
+          "description": "The API version to use for this operation."
+        },
+        {
+          "name": "subscriptionId",
+          "in": "path",
+          "required": true,
+          "type": "string",
+          "description": "The ID of the target subscription."
+        },
+        {
+          "name": "resourceGroupName",
+          "in": "path",
+          "required": true,
+          "type": "string",
+          "description": "The name of the resource group to get. The name is case insensitive."
+        }
+      ],
+      "requestBody": null,
+      "responseContentType": "application/json",
+      "responseType": "ResourceGroup",
+      "errorType": "CloudError",
+      "pagination": null,
+      "lro": null,
+      "idempotent": true
+    }
+  ],
+  "schemas": {
+    "ResourceGroupProperties": {
+      "kind": "struct",
+      "description": "The resource group properties.",
+      "fields": [
+        {
+          "name": "provisioning_state",
+          "wireName": "provisioningState",
+          "type": "string",
+          "required": false,
+          "readOnly": true,
+          "description": "The provisioning state."
+        }
+      ]
+    },
+    "ResourceGroup": {
+      "kind": "struct",
+      "description": "Resource group information.",
+      "fields": [
+        {
+          "name": "id",
+          "wireName": "id",
+          "type": "string",
+          "required": false,
+          "readOnly": true,
+          "description": "The ID of the resource group."
+        },
+        {
+          "name": "name",
+          "wireName": "name",
+          "type": "string",
+          "required": false,
+          "readOnly": true,
+          "description": "The name of the resource group."
+        },
+        {
+          "name": "type_name",
+          "wireName": "type",
+          "type": "string",
+          "required": false,
+          "readOnly": true,
+          "description": "The type of the resource group."
+        },
+        {
+          "name": "location",
+          "wireName": "location",
+          "type": "string",
+          "required": true,
+          "readOnly": false,
+          "description": "The location of the resource group."
+        },
+        {
+          "name": "managed_by",
+          "wireName": "managedBy",
+          "type": "string",
+          "required": false,
+          "readOnly": false,
+          "description": "The ID of the resource that manages this resource group."
+        },
+        {
+          "name": "tags",
+          "wireName": "tags",
+          "type": "map<string,string>",
+          "required": false,
+          "readOnly": false,
+          "description": "The tags attached to the resource group."
+        },
+        {
+          "name": "properties",
+          "wireName": "properties",
+          "type": "ResourceGroupProperties",
+          "required": false,
+          "readOnly": false,
+          "description": "The resource group properties."
+        }
+      ]
+    },
+    "ResourceGroupListResult": {
+      "kind": "struct",
+      "description": "The response of a ResourceGroup list operation.",
+      "fields": [
+        {
+          "name": "value",
+          "wireName": "value",
+          "type": "array<ResourceGroup>",
+          "required": true,
+          "readOnly": false,
+          "description": "The ResourceGroup items on this page."
+        },
+        {
+          "name": "next_link",
+          "wireName": "nextLink",
+          "type": "string",
+          "required": false,
+          "readOnly": false,
+          "description": "The link to the next page of items."
+        }
+      ]
+    }
+  },
+  "unsupportedConstructs": [
+    "polymorphic allOf/discriminator inheritance hierarchies beyond TrackedResource flattening",
+    "x-ms-long-running-operation polling loops (deferred to Phase 1/2)",
+    "x-ms-parameterized-host multi-cloud endpoint templating",
+    "OData query DSL type validation for $filter",
+    "XML/binary data-plane protocols (deferred to Phase 2 Storage clients)"
+  ]
+}

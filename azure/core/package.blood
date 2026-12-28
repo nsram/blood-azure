@@ -1,0 +1,6 @@
+/// Core HTTP, authentication, error, and request pipeline primitives for blood-azure.
+Package {
+    name: "azure.core"
+    version: "0.1.0"
+    caps: []
+}

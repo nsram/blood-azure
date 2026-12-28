@@ -1,0 +1,73 @@
+{
+  "schemaVersion": "1.0.0",
+  "project": "blood-azure",
+  "phase": "v0.1.0-live-validation",
+  "optInEnvVar": "BLOOD_AZURE_LIVE_TESTS",
+  "optInRequiredValue": "1",
+  "requiredEnvVars": [
+    "BLOOD_AZURE_LIVE_TESTS",
+    "BLOOD_AZURE_ALLOWED_SUBSCRIPTION_ID",
+    "BLOOD_AZURE_TEST_RG"
+  ],
+  "resourceGroup": {
+    "requiredPrefix": "rg-blood-azure-test-",
+    "regex": "^rg-blood-azure-test-[a-z0-9][a-z0-9-]{1,40}$"
+  },
+  "regionPolicy": {
+    "singleRegionOnly": true,
+    "defaultLocation": "eastus",
+    "allowedLocationRegex": "^[a-z][a-z0-9]{2,30}$"
+  },
+  "mandatoryTags": {
+    "project": "blood-azure",
+    "purpose": "v0.1.0-live-validation",
+    "expiryMaxDays": 7
+  },
+  "allowedSkus": {
+    "storageAccount": {
+      "sku": [
+        "Standard_LRS"
+      ],
+      "kind": [
+        "StorageV2"
+      ],
+      "httpsOnly": true,
+      "allowBlobPublicAccess": false,
+      "minTlsVersion": "TLS1_2"
+    },
+    "keyVault": {
+      "sku": [
+        "standard"
+      ],
+      "enableRbacAuthorization": true,
+      "softDeleteRetentionDays": 7
+    }
+  },
+  "forbiddenSkusAndResources": [
+    "Premium_LRS",
+    "Premium_ZRS",
+    "Standard_GRS",
+    "Standard_GZRS",
+    "Standard_RAGRS",
+    "Standard_ZRS",
+    "premium (Key Vault HSM)",
+    "Managed HSM",
+    "Virtual Machines",
+    "AKS Clusters",
+    "GPUs",
+    "Azure SQL / Cosmos DB",
+    "Private Endpoints",
+    "Paid Microsoft Defender plans",
+    "Log Analytics Workspaces"
+  ],
+  "leastPrivilegeRoles": [
+    "Storage Blob Data Contributor",
+    "Storage Queue Data Contributor",
+    "Key Vault Secrets Officer"
+  ],
+  "safetyCaps": {
+    "maxSmokeDurationSeconds": 180,
+    "maxRequestsPerRun": 100,
+    "maxBlobSizeBytes": 4096
+  }
+}

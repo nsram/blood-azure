@@ -1,0 +1,276 @@
+namespace azure.identity
+
+priv service StepClockCtl {
+    fn set_now(t: i64)
+}
+
+priv layer StepClock(initial: i64): azure.core.Clock, StepClockCtl {
+    let now: std.sync.Mutex<i64> = std.sync.Mutex.new(initial)
+
+    fn now_unix_s() -> i64 { now.with { mut t => t } }
+    fn sleep_ms(_ms: u64) {}
+    fn set_now(t: i64) { now.with { mut cur => cur = t } }
+}
+
+priv service CallCounter {
+    fn inc() -> u32
+    fn count() -> u32
+}
+
+priv layer CallCounter.Mem: CallCounter {
+    let n: std.sync.Mutex<u32> = std.sync.Mutex.new(0)
+    fn inc() -> u32 {
+        n.with { mut c =>
+            c += 1
+            c
+        }
+    }
+    fn count() -> u32 { n.with { mut c => c } }
+}
+
+priv layer CountingCred: azure.core.TokenCredential needs { CallCounter, azure.core.Clock } {
+    fn get_token(scope: str) -> azure.core.AccessToken {
+        let k = CallCounter.inc()
+        let now = azure.core.Clock.now_unix_s()
+        azure.core.AccessToken {
+            token: "tok-${scope}-${k}"
+            expires_on_unix_s: now + 3600
+        }
+    }
+}
+
+priv layer MockOAuthTransport(want_url: str, want_body: str, status: u16, resp_json: str): azure.core.Transport
+    needs { CallCounter } {
+    fn send(req: azure.core.HttpRequest) -> azure.core.HttpResponse fails { azure.core.AzureError } {
+        let _ = CallCounter.inc()
+        if req.method != .Post {
+            fail azure.core.AzureError { kind: .Transport, message: "expected POST" }
+        }
+        if req.url != want_url {
+            fail azure.core.AzureError { kind: .Transport, message: "unexpected token URL" }
+        }
+        let ct = azure.core.find_header(req.headers.view_of(), "Content-Type")
+        if ct != .Some("application/x-www-form-urlencoded") {
+            fail azure.core.AzureError { kind: .Transport, message: "missing form content-type" }
+        }
+        let got_body = std.text.from_utf8(req.body) ?? ""
+        if got_body != want_body {
+            fail azure.core.AzureError { kind: .Transport, message: "unexpected form body" }
+        }
+        azure.core.HttpResponse {
+            status
+            headers: [azure.core.Header { name: "x-ms-request-id", value: "oauth-req-1" }]
+            body: std.bytes.of_str(resp_json)
+        }
+    }
+}
+
+priv layer MockCliRunner(out: ProcessOutput): ProcessRunner needs { CallCounter } {
+    fn run(program: str, args: Vec<str>) -> ProcessOutput fails { azure.core.AzureError } {
+        let _ = CallCounter.inc()
+        if program != "az" || args.len() != 6 || args[0] != "account" || args[1] != "get-access-token" || args[2] != "--scope" {
+            fail azure.core.AzureError { kind: .Auth, message: "unexpected az args" }
+        }
+        out.clone()
+    }
+}
+
+priv layer MissingCliRunner: ProcessRunner {
+    fn run(_program: str, _args: Vec<str>) -> ProcessOutput fails { azure.core.AzureError } {
+        fail azure.core.AzureError {
+            kind: .Auth
+            code: .Some("CliNotFound")
+            message: "az binary not found"
+        }
+    }
+}
+
+test "TokenCache respects expiry, safety skew window, and scope isolation" {
+    let cache = new_token_cache()
+    let s_arm = "https://management.azure.com/.default"
+    let s_kv = "https://vault.azure.net/.default"
+
+    cache_put(mut cache, s_arm, azure.core.AccessToken { token: "arm-t1", expires_on_unix_s: 2000 })
+    cache_put(mut cache, s_kv, azure.core.AccessToken { token: "kv-t1", expires_on_unix_s: 2500 })
+
+    // Hit well before expiry (now=1000, skew=300 -> 2000 > 1300)
+    let h1 = cache_get(cache, s_arm, 1000, 300)
+    assert h1.is_some()
+    if h1 is .Some(t) { assert t.token == "arm-t1" }
+
+    // Separate cache entry per scope
+    let h2 = cache_get(cache, s_kv, 1000, 300)
+    assert h2.is_some()
+    if h2 is .Some(t) { assert t.token == "kv-t1" }
+
+    // Within 5-minute skew window (now=1700, skew=300 -> 2000 <= 2000) -> miss!
+    assert cache_get(cache, s_arm, 1700, 300).is_none()
+
+    // Expired token -> miss even with 0 skew!
+    assert cache_get(cache, s_arm, 2000, 0).is_none()
+    assert cache_get(cache, s_arm, 2001, 0).is_none()
+}
+
+test "CachedCredential caches per scope and refreshes inside skew window" {
+    provide {
+        CallCounter.Mem,
+        StepClock(1000),
+        CountingCred,
+        CachedCredential(300),
+    } {
+        let t1 = azure.core.TokenCredential.get_token("scope-a")?
+        let t2 = azure.core.TokenCredential.get_token("scope-a")?
+        assert t1.token == t2.token
+        assert CallCounter.count() == 1
+
+        // Different scope triggers separate fetch
+        let tb = azure.core.TokenCredential.get_token("scope-b")?
+        assert tb.token != t1.token
+        assert CallCounter.count() == 2
+
+        // Advance clock into safety skew window (1000 + 3300 = 4300; expires_on = 4600; 4300 + 300 >= 4600)
+        StepClockCtl.set_now(4300)
+        let t3 = azure.core.TokenCredential.get_token("scope-a")?
+        assert t3.token != t1.token
+        assert CallCounter.count() == 3
+    }
+}
+
+test "ClientSecretCredential fetches, parses, caches, and redacts secrets" {
+    let cfg = ClientSecretConfig {
+        tenant_id: "tenant-123"
+        client_id: "client-abc"
+        client_secret: "super-secret-value-xyz"
+        authority_host: "https://login.microsoftonline.com"
+        refresh_skew_s: 300
+    }
+    let redacted = redact_client_secret_config(cfg)
+    assert !redacted.contains("super-secret-value-xyz")
+    assert redacted.contains("<redacted>")
+
+    let want_url = "https://login.microsoftonline.com/tenant-123/oauth2/v2.0/token"
+    let scope = "https://management.azure.com/.default"
+    let want_body = encode_client_credentials_body("client-abc", "super-secret-value-xyz", scope)
+    let ok_json = """
+{"token_type":"Bearer","expires_in":3600,"access_token":"jwt-secret-token-999"}
+"""
+
+    provide {
+        CallCounter.Mem,
+        StepClock(1_700_000_000),
+        MockOAuthTransport(want_url, want_body, 200, ok_json),
+        ClientSecretCredential(cfg),
+    } {
+        let a1 = azure.core.TokenCredential.get_token(scope)?
+        assert a1.token == "jwt-secret-token-999"
+        assert a1.expires_on_unix_s == 1_700_003_600
+        assert CallCounter.count() == 1
+
+        // Second call hits cache
+        let a2 = azure.core.TokenCredential.get_token(scope)?
+        assert a2.token == "jwt-secret-token-999"
+        assert CallCounter.count() == 1
+    }
+
+    // OAuth2 error response (401 invalid_client) never leaks client_secret
+    let err_json = """
+{"error":"invalid_client","error_description":"AADSTS7000215: Invalid client secret provided."}
+"""
+    provide {
+        CallCounter.Mem,
+        StepClock(1_700_000_000),
+        MockOAuthTransport(want_url, want_body, 401, err_json),
+        ClientSecretCredential(cfg),
+    } {
+        let r = try azure.core.TokenCredential.get_token(scope)
+        assert r.is_err()
+        if r is .Err(e) {
+            assert e.kind == .Auth
+            assert e.status == 401
+            assert e.code == .Some("invalid_client")
+            assert !e.message.contains("super-secret-value-xyz")
+        }
+    }
+}
+
+test "AzureCliCredential parses az JSON, caches per scope, and handles errors safely" {
+    let ok_out = ProcessOutput {
+        exit_code: 0
+        stdout: """
+{"accessToken":"az-cli-secret-tok","expiresOn":"2026-12-26 23:00:00.000000","expires_on":1700003600,"tokenType":"Bearer"}
+"""
+        stderr: ""
+    }
+    provide {
+        CallCounter.Mem,
+        StepClock(1_700_000_000),
+        MockCliRunner(ok_out),
+        AzureCliCredential(AzureCliConfig {}),
+    } {
+        let t1 = azure.core.TokenCredential.get_token("https://management.azure.com/.default")?
+        assert t1.token == "az-cli-secret-tok"
+        assert t1.expires_on_unix_s == 1_700_003_600
+        assert CallCounter.count() == 1
+
+        // Cached on second call
+        let t2 = azure.core.TokenCredential.get_token("https://management.azure.com/.default")?
+        assert t2.token == "az-cli-secret-tok"
+        assert CallCounter.count() == 1
+    }
+
+    // Non-zero exit
+    let fail_out = ProcessOutput {
+        exit_code: 1
+        stdout: "do-not-leak-stdout"
+        stderr: "ERROR: Please run 'az login' to setup account."
+    }
+    provide {
+        CallCounter.Mem,
+        StepClock(1_700_000_000),
+        MockCliRunner(fail_out),
+        AzureCliCredential(AzureCliConfig {}),
+    } {
+        let r = try azure.core.TokenCredential.get_token("https://management.azure.com/.default")
+        assert r.is_err()
+        if r is .Err(e) {
+            assert e.kind == .Auth
+            assert e.code == .Some("AzureCliError")
+            assert !e.message.contains("do-not-leak-stdout")
+        }
+    }
+
+    // Malformed JSON never leaks stdout
+    let bad_json = ProcessOutput {
+        exit_code: 0
+        stdout: "not-json-secret-123"
+        stderr: ""
+    }
+    provide {
+        CallCounter.Mem,
+        StepClock(1_700_000_000),
+        MockCliRunner(bad_json),
+        AzureCliCredential(AzureCliConfig {}),
+    } {
+        let r = try azure.core.TokenCredential.get_token("https://management.azure.com/.default")
+        assert r.is_err()
+        if r is .Err(e) {
+            assert e.kind == .Auth
+            assert e.code == .Some("MalformedCliOutput")
+            assert !e.message.contains("not-json-secret-123")
+        }
+    }
+
+    // Missing az binary
+    provide {
+        StepClock(1_700_000_000),
+        MissingCliRunner,
+        AzureCliCredential(AzureCliConfig {}),
+    } {
+        let r = try azure.core.TokenCredential.get_token("https://management.azure.com/.default")
+        assert r.is_err()
+        if r is .Err(e) {
+            assert e.kind == .Auth
+            assert e.code == .Some("CliNotFound")
+        }
+    }
+}

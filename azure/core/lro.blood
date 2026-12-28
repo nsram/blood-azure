@@ -1,0 +1,277 @@
+namespace azure.core
+
+/// Terminal or active state of an Azure Long-Running Operation (LRO).
+@derive(Copy, Eq, Show)
+pub enum LroStatus {
+    Succeeded
+    Failed
+    Canceled
+    InProgress
+}
+
+/// Bounded polling configuration for Azure Long-Running Operations.
+@derive(Eq)
+pub struct LroPollConfig {
+    pub max_polls: u32 = 30
+    pub default_poll_interval_ms: u64 = 1000
+    pub max_poll_interval_ms: u64 = 30000
+}
+
+/// Outcome of polling an Azure Long-Running Operation to completion.
+@derive(Eq)
+pub struct LroResult {
+    pub status: LroStatus
+    pub http_status: u16
+    pub operation_url: Option<str> = .None
+    pub body: Vec<u8> = []
+    pub polls: u32 = 0
+}
+
+@derive(std.Json)
+priv struct LroErrorBody {
+    @std.Json(omit_empty: true)
+    pub code: Option<str> = .None
+    @std.Json(omit_empty: true)
+    pub message: Option<str> = .None
+}
+
+@derive(std.Json)
+priv struct LroProperties {
+    @std.Json(rename: "provisioningState", omit_empty: true)
+    pub provisioning_state: Option<str> = .None
+}
+
+@derive(std.Json)
+priv struct LroStatusEnvelope {
+    @std.Json(omit_empty: true)
+    pub status: Option<str> = .None
+    @std.Json(omit_empty: true)
+    pub properties: Option<LroProperties> = .None
+    @std.Json(omit_empty: true)
+    pub error: Option<LroErrorBody> = .None
+}
+
+priv fn ascii_lower_str(s: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(s.len())
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if b >= 65 && b <= 90 {
+            out.push_byte(b + 32)
+        } else {
+            out.push_byte(b)
+        }
+    }
+    out.to_str() ?? ""
+}
+
+/// Parses an ARM operation status or provisioningState string into an LroStatus.
+pub fn parse_lro_status(raw: str) -> LroStatus {
+    let low = ascii_lower_str(raw.trim())
+    if low == "succeeded" {
+        .Succeeded
+    } else if low == "failed" {
+        .Failed
+    } else if low == "canceled" || low == "cancelled" {
+        .Canceled
+    } else {
+        .InProgress
+    }
+}
+
+/// Extracts and origin-validates the polling URL from Azure LRO response headers.
+/// Priority order per Microsoft ARM guidelines: Azure-AsyncOperation, Operation-Location, Location.
+pub fn extract_lro_poll_url(initial_url: str, headers: [Header]) -> Option<str> fails { AzureError } {
+    let candidate: Option<str> = if find_header(headers, "azure-asyncoperation") is .Some(u) {
+        .Some(u)
+    } else if find_header(headers, "operation-location") is .Some(u) {
+        .Some(u)
+    } else {
+        find_header(headers, "location")
+    }
+    match candidate {
+        .Some(raw) => .Some(validate_next_link(initial_url, raw)?)
+        .None => .None
+    }
+}
+
+priv fn inspect_lro_body(body: [u8]) -> (Option<LroStatus>, Option<str>, Option<str>) {
+    if body.len() == 0 {
+        return (.None, .None, .None)
+    }
+    let parsed = try std.json.decode_bytes<LroStatusEnvelope>(body)
+    let .Ok(env) = parsed else {
+        return (.None, .None, .None)
+    }
+    let err_code: Option<str> = match env.error {
+        .Some(e) => e.code
+        .None => .None
+    }
+    let err_msg: Option<str> = match env.error {
+        .Some(e) => e.message
+        .None => .None
+    }
+    if env.status is .Some(s) {
+        return (.Some(parse_lro_status(s)), err_code, err_msg)
+    }
+    if env.properties is .Some(props) {
+        if props.provisioning_state is .Some(ps) {
+            return (.Some(parse_lro_status(ps)), err_code, err_msg)
+        }
+    }
+    (.None, err_code, err_msg)
+}
+
+priv fn compute_lro_delay_ms(headers: [Header], config: LroPollConfig) -> u64 {
+    let raw_delay: u64 = match parse_retry_after_ms(headers) {
+        .Some(ms) => ms
+        .None => config.default_poll_interval_ms
+    }
+    if raw_delay > config.max_poll_interval_ms {
+        config.max_poll_interval_ms
+    } else {
+        raw_delay
+    }
+}
+
+/// Polls an Azure Long-Running Operation to a terminal state with exact-origin validation
+/// on every polling URL, Retry-After support, and bounded max_polls.
+pub fn poll_lro(
+    initial_url: str,
+    initial_response: HttpResponse,
+    scope: str,
+    config: LroPollConfig,
+) -> LroResult
+    needs { Transport, TokenCredential, Clock, Random, RetryConfig }
+    fails { AzureError } {
+    let poll_url_opt = extract_lro_poll_url(initial_url, initial_response.headers.view_of())?
+    let initial_state = inspect_lro_body(initial_response.body.view_of())
+
+    if initial_response.status == 200 || initial_response.status == 204 {
+        match initial_state.0 {
+            .Some(LroStatus.Failed) => fail AzureError {
+                kind: .LongRunningOperation
+                status: initial_response.status
+                code: .Some(initial_state.1 ?? "OperationFailed")
+                message: initial_state.2 ?? "Long-running operation failed"
+                request_id: find_header(initial_response.headers.view_of(), "x-ms-request-id")
+            }
+            .Some(LroStatus.Canceled) => fail AzureError {
+                kind: .LongRunningOperation
+                status: initial_response.status
+                code: .Some(initial_state.1 ?? "OperationCanceled")
+                message: initial_state.2 ?? "Long-running operation was canceled"
+                request_id: find_header(initial_response.headers.view_of(), "x-ms-request-id")
+            }
+            .Some(LroStatus.InProgress) => ()
+            _ => {
+                if poll_url_opt.is_none() || initial_response.status == 204 {
+                    return LroResult {
+                        status: .Succeeded
+                        http_status: initial_response.status
+                        operation_url: poll_url_opt
+                        body: initial_response.body.clone()
+                        polls: 0
+                    }
+                }
+            }
+        }
+    }
+
+    let current_url: str = match poll_url_opt {
+        .Some(u) => u
+        .None => {
+            if initial_response.status == 201 {
+                return LroResult {
+                    status: .Succeeded
+                    http_status: initial_response.status
+                    operation_url: .None
+                    body: initial_response.body.clone()
+                    polls: 0
+                }
+            }
+            fail AzureError {
+                kind: .LongRunningOperation
+                status: initial_response.status
+                code: .Some("MissingOperationLocation")
+                message: "HTTP ${initial_response.status} LRO response did not provide a polling URL header"
+                request_id: find_header(initial_response.headers.view_of(), "x-ms-request-id")
+            }
+        }
+    }
+
+    let delay_ms = compute_lro_delay_ms(initial_response.headers.view_of(), config)
+    let polls: u32 = 0
+    while polls < config.max_polls {
+        Clock.sleep_ms(delay_ms)
+        polls += 1
+        let res = send_raw(
+            HttpMethod.Get,
+            current_url,
+            scope,
+            [],
+            .None,
+            .None,
+            .Some("application/json"),
+            false,
+        )?
+
+        if res.status == 202 {
+            if extract_lro_poll_url(initial_url, res.headers.view_of())? is .Some(next_u) {
+                current_url = next_u
+            }
+            delay_ms = compute_lro_delay_ms(res.headers.view_of(), config)
+            continue
+        }
+
+        let inspected = inspect_lro_body(res.body.view_of())
+        match inspected.0 {
+            .Some(LroStatus.Succeeded) => {
+                return LroResult {
+                    status: .Succeeded
+                    http_status: res.status
+                    operation_url: .Some(current_url)
+                    body: res.body
+                    polls
+                }
+            }
+            .Some(LroStatus.Failed) => fail AzureError {
+                kind: .LongRunningOperation
+                status: res.status
+                code: .Some(inspected.1 ?? "OperationFailed")
+                message: inspected.2 ?? "Long-running operation failed"
+                request_id: find_header(res.headers.view_of(), "x-ms-request-id")
+            }
+            .Some(LroStatus.Canceled) => fail AzureError {
+                kind: .LongRunningOperation
+                status: res.status
+                code: .Some(inspected.1 ?? "OperationCanceled")
+                message: inspected.2 ?? "Long-running operation was canceled"
+                request_id: find_header(res.headers.view_of(), "x-ms-request-id")
+            }
+            .Some(LroStatus.InProgress) => {
+                if extract_lro_poll_url(initial_url, res.headers.view_of())? is .Some(next_u) {
+                    current_url = next_u
+                }
+                delay_ms = compute_lro_delay_ms(res.headers.view_of(), config)
+            }
+            .None => {
+                if res.status == 200 || res.status == 204 {
+                    return LroResult {
+                        status: .Succeeded
+                        http_status: res.status
+                        operation_url: .Some(current_url)
+                        body: res.body
+                        polls
+                    }
+                }
+                delay_ms = compute_lro_delay_ms(res.headers.view_of(), config)
+            }
+        }
+    }
+
+    fail AzureError {
+        kind: .Timeout
+        code: .Some("LroTimeout")
+        message: "Long-running operation did not complete within ${config.max_polls} polls"
+    }
+}

@@ -1,0 +1,289 @@
+namespace azure.conformance
+
+/// Mock Transport layer that validates the exact serialized wire request and returns a canned response.
+priv layer MockTransport(
+    want_method: azure.core.HttpMethod,
+    want_url: str,
+    want_auth: str,
+    reply: azure.core.HttpResponse,
+): azure.core.Transport {
+    fn send(req: azure.core.HttpRequest) -> azure.core.HttpResponse fails { azure.core.AzureError } {
+        if req.method != want_method {
+            fail azure.core.AzureError { kind: .Transport, message: "unexpected HTTP method" }
+        }
+        if req.url != want_url {
+            fail azure.core.AzureError { kind: .Transport, message: "unexpected URL: ${req.url}" }
+        }
+        let got_auth = azure.core.find_header(req.headers.view_of(), "Authorization")
+        if got_auth != .Some(want_auth.clone()) {
+            fail azure.core.AzureError { kind: .Transport, message: "Authorization header mismatch" }
+        }
+        let got_accept = azure.core.find_header(req.headers.view_of(), "Accept")
+        if got_accept != .Some("application/json") {
+            fail azure.core.AzureError { kind: .Transport, message: "Accept header mismatch" }
+        }
+        if req.body.len() != 0 {
+            fail azure.core.AzureError { kind: .Transport, message: "expected empty body for GET" }
+        }
+        reply.clone()
+    }
+}
+
+test "ResourceGroups_List wire request and response decoding (minimal params)" {
+    let fixture = """
+{
+  "value": [
+    {
+      "id": "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/my-resource-group",
+      "name": "my-resource-group",
+      "type": "Microsoft.Resources/resourceGroups",
+      "location": "eastus",
+      "tags": {
+        "env": "dev"
+      },
+      "properties": {
+        "provisioningState": "Succeeded"
+      }
+    }
+  ],
+  "nextLink": "https://management.azure.com/subscriptions/00000000-0000-0000-0000-000000000000/resourcegroups?api-version=2025-04-01&%24skiptoken=abc"
+}
+"""
+    let reply = azure.core.HttpResponse {
+        status: 200
+        headers: [
+            azure.core.Header { name: "Content-Type", value: "application/json; charset=utf-8" },
+            azure.core.Header { name: "x-ms-request-id", value: "11111111-2222-3333-4444-555555555555" },
+        ]
+        body: std.bytes.of_str(fixture)
+    }
+    let want_url = "https://management.azure.com/subscriptions/00000000-0000-0000-0000-000000000000/resourcegroups?api-version=2025-04-01"
+    provide {
+        azure.core.Endpoint.Static(azure.resources.default_endpoint())
+        azure.core.Clock.Fixed(1_700_000_000)
+        azure.core.Random.Constant(0)
+        azure.core.RetryConfig.None
+        azure.core.TokenCredential.Static("test-token-not-real", 1900000000)
+        MockTransport(.Get, want_url, "Bearer test-token-not-real", reply)
+    } {
+        let res = azure.resources.list_resource_groups(azure.resources.ListResourceGroupsRequest {
+            subscription_id: "00000000-0000-0000-0000-000000000000"
+        })?
+        assert res.value.len() == 1
+        assert res.value[0].name == .Some("my-resource-group")
+        assert res.value[0].location == "eastus"
+        assert res.value[0].type_name == .Some("Microsoft.Resources/resourceGroups")
+        assert res.value[0].properties == .Some(azure.resources.ResourceGroupProperties { provisioning_state: .Some("Succeeded") })
+        assert res.next_link == .Some("https://management.azure.com/subscriptions/00000000-0000-0000-0000-000000000000/resourcegroups?api-version=2025-04-01&%24skiptoken=abc")
+    }
+}
+
+test "ResourceGroups_List wire request with filter and top query parameters" {
+    let fixture = """
+{"value": []}
+"""
+    let reply = azure.core.HttpResponse {
+        status: 200
+        body: std.bytes.of_str(fixture)
+    }
+    let want_url = "https://management.azure.com/subscriptions/00000000-0000-0000-0000-000000000000/resourcegroups?api-version=2025-04-01&$$filter=tagName%20eq%20%27env%27&$$top=5"
+    provide {
+        azure.core.Endpoint.Static(azure.resources.default_endpoint())
+        azure.core.Clock.Fixed(1_700_000_000)
+        azure.core.Random.Constant(0)
+        azure.core.RetryConfig.None
+        azure.core.TokenCredential.Static("tok-2", 1900000000)
+        MockTransport(.Get, want_url, "Bearer tok-2", reply)
+    } {
+        let res = azure.resources.list_resource_groups(azure.resources.ListResourceGroupsRequest {
+            subscription_id: "00000000-0000-0000-0000-000000000000"
+            filter: .Some("tagName eq 'env'")
+            top: .Some(5)
+        })?
+        assert res.value.len() == 0
+        assert res.next_link == .None
+    }
+}
+
+test "ResourceGroups_Get wire request and Microsoft CreateResourceGroup 200 response fixture" {
+    // Matches Microsoft azure-rest-api-specs 2025-04-01/examples/CreateResourceGroup.json 200 body
+    let fixture = """
+{
+  "name": "my-resource-group",
+  "id": "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/my-resource-group",
+  "location": "eastus",
+  "properties": {
+    "provisioningState": "Succeeded"
+  }
+}
+"""
+    let reply = azure.core.HttpResponse {
+        status: 200
+        body: std.bytes.of_str(fixture)
+    }
+    let want_url = "https://management.azure.com/subscriptions/00000000-0000-0000-0000-000000000000/resourcegroups/my-resource-group?api-version=2025-04-01"
+    provide {
+        azure.core.Endpoint.Static(azure.resources.default_endpoint())
+        azure.core.Clock.Fixed(1_700_000_000)
+        azure.core.Random.Constant(0)
+        azure.core.RetryConfig.None
+        azure.core.TokenCredential.Static("tok-get", 1900000000)
+        MockTransport(.Get, want_url, "Bearer tok-get", reply)
+    } {
+        let rg = azure.resources.get_resource_group(azure.resources.GetResourceGroupRequest {
+            subscription_id: "00000000-0000-0000-0000-000000000000"
+            resource_group_name: "my-resource-group"
+        })?
+        assert rg.name == .Some("my-resource-group")
+        assert rg.id == .Some("/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/my-resource-group")
+        assert rg.location == "eastus"
+        assert rg.properties == .Some(azure.resources.ResourceGroupProperties { provisioning_state: .Some("Succeeded") })
+    }
+}
+
+test "ARM 404 CloudError decodes code, message, and request IDs" {
+    let err_body = """
+{
+  "error": {
+    "code": "ResourceGroupNotFound",
+    "message": "Resource group 'missing-rg' could not be found."
+  }
+}
+"""
+    let reply = azure.core.HttpResponse {
+        status: 404
+        headers: [
+            azure.core.Header { name: "x-ms-request-id", value: "req-404-aaa" },
+            azure.core.Header { name: "x-ms-correlation-request-id", value: "corr-404-bbb" },
+        ]
+        body: std.bytes.of_str(err_body)
+    }
+    let want_url = "https://management.azure.com/subscriptions/sub-1/resourcegroups/missing-rg?api-version=2025-04-01"
+    provide {
+        azure.core.Endpoint.Static(azure.resources.default_endpoint())
+        azure.core.Clock.Fixed(1_700_000_000)
+        azure.core.Random.Constant(0)
+        azure.core.RetryConfig.None
+        azure.core.TokenCredential.Static("tok-404", 1900000000)
+        MockTransport(.Get, want_url, "Bearer tok-404", reply)
+    } {
+        let res = try azure.resources.get_resource_group(azure.resources.GetResourceGroupRequest {
+            subscription_id: "sub-1"
+            resource_group_name: "missing-rg"
+        })
+        match res {
+            .Err(e) => {
+                assert e.kind == .Service
+                assert e.status == 404
+                assert e.code == .Some("ResourceGroupNotFound")
+                assert e.message == "Resource group 'missing-rg' could not be found."
+                assert e.request_id == .Some("req-404-aaa")
+                assert e.correlation_id == .Some("corr-404-bbb")
+            }
+            .Ok(_) => assert false
+        }
+    }
+}
+
+test "ARM 401 and 429 error classification and Retry-After preservation" {
+    let body_401 = """
+{"error":{"code":"AuthenticationFailed","message":"Authentication failed."}}
+"""
+    let reply_401 = azure.core.HttpResponse { status: 401, body: std.bytes.of_str(body_401) }
+    let want_url = "https://management.azure.com/subscriptions/sub-1/resourcegroups?api-version=2025-04-01"
+    provide {
+        azure.core.Endpoint.Static(azure.resources.default_endpoint())
+        azure.core.Clock.Fixed(1_700_000_000)
+        azure.core.Random.Constant(0)
+        azure.core.RetryConfig.None
+        azure.core.TokenCredential.Static("expired-tok", 0)
+        MockTransport(.Get, want_url, "Bearer expired-tok", reply_401)
+    } {
+        let res = try azure.resources.list_resource_groups(azure.resources.ListResourceGroupsRequest { subscription_id: "sub-1" })
+        match res {
+            .Err(e) => {
+                assert e.kind == .Auth
+                assert e.status == 401
+                assert e.code == .Some("AuthenticationFailed")
+            }
+            .Ok(_) => assert false
+        }
+    }
+
+    let body_429 = """
+{"error":{"code":"TooManyRequests","message":"Rate limit exceeded."}}
+"""
+    let reply_429 = azure.core.HttpResponse {
+        status: 429
+        headers: [azure.core.Header { name: "Retry-After", value: "30" }]
+        body: std.bytes.of_str(body_429)
+    }
+    provide {
+        azure.core.Endpoint.Static(azure.resources.default_endpoint())
+        azure.core.Clock.Fixed(1_700_000_000)
+        azure.core.Random.Constant(0)
+        azure.core.RetryConfig.None
+        azure.core.TokenCredential.Static("tok-429", 1900000000)
+        MockTransport(.Get, want_url, "Bearer tok-429", reply_429)
+    } {
+        let res = try azure.resources.list_resource_groups(azure.resources.ListResourceGroupsRequest { subscription_id: "sub-1" })
+        match res {
+            .Err(e) => {
+                assert e.kind == .Throttled
+                assert e.status == 429
+                assert e.code == .Some("TooManyRequests")
+                assert e.retry_after == .Some("30")
+            }
+            .Ok(_) => assert false
+        }
+    }
+}
+
+test "Malformed JSON 200 response returns Serialization error" {
+    let reply = azure.core.HttpResponse {
+        status: 200
+        headers: [azure.core.Header { name: "x-ms-request-id", value: "req-bad-json" }]
+        body: std.bytes.of_str("{not valid json")
+    }
+    let want_url = "https://management.azure.com/subscriptions/sub-1/resourcegroups?api-version=2025-04-01"
+    provide {
+        azure.core.Endpoint.Static(azure.resources.default_endpoint())
+        azure.core.Clock.Fixed(1_700_000_000)
+        azure.core.Random.Constant(0)
+        azure.core.RetryConfig.None
+        azure.core.TokenCredential.Static("tok-bad", 1900000000)
+        MockTransport(.Get, want_url, "Bearer tok-bad", reply)
+    } {
+        let res = try azure.resources.list_resource_groups(azure.resources.ListResourceGroupsRequest { subscription_id: "sub-1" })
+        match res {
+            .Err(e) => {
+                assert e.kind == .Serialization
+                assert e.status == 200
+                assert e.request_id == .Some("req-bad-json")
+            }
+            .Ok(_) => assert false
+        }
+    }
+}
+
+test "Credential failure short-circuits before Transport" {
+    let reply = azure.core.HttpResponse { status: 200 }
+    provide {
+        azure.core.Endpoint.Static(azure.resources.default_endpoint())
+        azure.core.Clock.Fixed(1_700_000_000)
+        azure.core.Random.Constant(0)
+        azure.core.RetryConfig.None
+        azure.core.TokenCredential.Failing("token unavailable")
+        MockTransport(.Get, "never-called", "never", reply)
+    } {
+        let res = try azure.resources.list_resource_groups(azure.resources.ListResourceGroupsRequest { subscription_id: "sub-1" })
+        match res {
+            .Err(e) => {
+                assert e.kind == .Auth
+                assert e.status == 0
+                assert e.message == "token unavailable"
+            }
+            .Ok(_) => assert false
+        }
+    }
+}

@@ -1,0 +1,14 @@
+/// Offline Blood differential runner emitting canonical wire JSON for all 24 P0 operations,
+/// pagination, and error mapping, compared against Distilled PR #4025 golden vectors.
+Package {
+    name: "azure.conformance.differential"
+    version: "0.1.0"
+    entry: "azure.conformance.differential.main"
+    deps: [
+        Dep { name: "azure.core", caps: [] }
+        Dep { name: "azure.resources", caps: [] }
+        Dep { name: "azure.storage.blob", caps: [] }
+        Dep { name: "azure.storage.queue", caps: [] }
+        Dep { name: "azure.keyvault.secrets", caps: [] }
+    ]
+}

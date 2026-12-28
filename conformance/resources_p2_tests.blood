@@ -1,0 +1,201 @@
+namespace azure.conformance
+
+/// Counter service for multi-step mock transports.
+pub service CallCounter {
+    fn next() -> u32
+}
+
+priv struct CounterState {
+    pub count: u32 = 0
+}
+
+/// In-memory counter layer.
+pub layer CallCounter.Mem: CallCounter {
+    let state: std.sync.Mutex<CounterState> = std.sync.Mutex.new(CounterState {})
+    fn next() -> u32 {
+        state.with { mut s =>
+            s.count += 1
+            s.count
+        }
+    }
+}
+
+/// Configurable mock HTTP transport for conformance tests.
+pub layer FlexMockTransport(
+    want_method: azure.core.HttpMethod,
+    want_url: str,
+    want_header_name: Option<str>,
+    want_header_val: Option<str>,
+    want_body: Option<Vec<u8>>,
+    reply: azure.core.HttpResponse,
+): azure.core.Transport {
+    fn send(req: azure.core.HttpRequest) -> azure.core.HttpResponse fails { azure.core.AzureError } {
+        if req.method != want_method {
+            fail azure.core.AzureError { kind: .Transport, message: "unexpected HTTP method" }
+        }
+        if req.url != want_url {
+            fail azure.core.AzureError { kind: .Transport, message: "unexpected URL: ${req.url}" }
+        }
+        if want_header_name is .Some(hn) {
+            let got = azure.core.find_header(req.headers.view_of(), hn)
+            if got != want_header_val {
+                fail azure.core.AzureError { kind: .Transport, message: "header mismatch for ${hn}" }
+            }
+        }
+        if want_body is .Some(wb) {
+            if req.body != wb {
+                fail azure.core.AzureError { kind: .Transport, message: "request body mismatch" }
+            }
+        }
+        reply.clone()
+    }
+}
+
+priv layer LroDeleteTransport: azure.core.Transport needs { CallCounter } {
+    fn send(req: azure.core.HttpRequest) -> azure.core.HttpResponse fails { azure.core.AzureError } {
+        let n = CallCounter.next()
+        if n == 1 {
+            if req.method != .Delete {
+                fail azure.core.AzureError { kind: .Transport, message: "expected DELETE" }
+            }
+            return azure.core.HttpResponse {
+                status: 202
+                headers: [
+                    azure.core.Header { name: "Azure-AsyncOperation", value: "https://management.azure.com/subscriptions/sub1/operationresults/op-1?api-version=2025-04-01" },
+                    azure.core.Header { name: "Retry-After", value: "1" },
+                ]
+            }
+        }
+        if n == 2 {
+            return azure.core.HttpResponse {
+                status: 200
+                body: std.bytes.of_str("{\"status\":\"InProgress\"}")
+            }
+        }
+        azure.core.HttpResponse {
+            status: 200
+            body: std.bytes.of_str("{\"status\":\"Succeeded\"}")
+        }
+    }
+}
+
+priv layer ResourcesPaginatedTransport: azure.core.Transport needs { CallCounter } {
+    fn send(req: azure.core.HttpRequest) -> azure.core.HttpResponse fails { azure.core.AzureError } {
+        let n = CallCounter.next()
+        if n == 1 {
+            return azure.core.HttpResponse {
+                status: 200
+                body: std.bytes.of_str("{\"value\":[{\"id\":\"/r/1\",\"name\":\"res1\",\"type\":\"Microsoft.Storage/storageAccounts\",\"location\":\"eastus\"}],\"nextLink\":\"https://management.azure.com/subscriptions/sub1/resourcegroups/rg1/resources?api-version=2025-04-01&%24skiptoken=p2\"}")
+            }
+        }
+        if !req.url.contains("skiptoken=p2") {
+            fail azure.core.AzureError { kind: .Transport, message: "expected page 2 skiptoken" }
+        }
+        azure.core.HttpResponse {
+            status: 200
+            body: std.bytes.of_str("{\"value\":[{\"id\":\"/r/2\",\"name\":\"res2\",\"type\":\"Microsoft.KeyVault/vaults\",\"location\":\"eastus\"}]}")
+        }
+    }
+}
+
+test "ResourceGroups_CreateOrUpdate PUT and decode" {
+    let want_url = "https://management.azure.com/subscriptions/sub1/resourcegroups/rg-new?api-version=2025-04-01"
+    let reply = azure.core.HttpResponse {
+        status: 201
+        body: std.bytes.of_str("{\"id\":\"/subscriptions/sub1/resourceGroups/rg-new\",\"name\":\"rg-new\",\"type\":\"Microsoft.Resources/resourceGroups\",\"location\":\"eastus\",\"properties\":{\"provisioningState\":\"Succeeded\"}}")
+    }
+    provide {
+        azure.core.Endpoint.Static(azure.resources.default_endpoint())
+        azure.core.Clock.Fixed(1_700_000_000)
+        azure.core.Random.Constant(0)
+        azure.core.RetryConfig.None
+        azure.core.TokenCredential.Static("tok", 1_900_000_000)
+        FlexMockTransport(.Put, want_url, .Some("Content-Type"), .Some("application/json"), .None, reply)
+    } {
+        let rg = azure.resources.create_or_update_resource_group(azure.resources.CreateOrUpdateResourceGroupRequest {
+            subscription_id: "sub1"
+            resource_group_name: "rg-new"
+            body: azure.resources.ResourceGroup { location: "eastus" }
+        })?
+        assert rg.name == .Some("rg-new")
+        assert rg.location == "eastus"
+    }
+}
+
+test "ResourceGroups_CheckExistence HEAD 204 vs 404" {
+    let want_url = "https://management.azure.com/subscriptions/sub1/resourcegroups/rg-check?api-version=2025-04-01"
+    provide {
+        azure.core.Endpoint.Static(azure.resources.default_endpoint())
+        azure.core.Clock.Fixed(1_700_000_000)
+        azure.core.Random.Constant(0)
+        azure.core.RetryConfig.None
+        azure.core.TokenCredential.Static("tok", 1_900_000_000)
+        FlexMockTransport(.Head, want_url, .None, .None, .None, azure.core.HttpResponse { status: 204 })
+    } {
+        let exists = azure.resources.check_resource_group_existence(azure.resources.CheckResourceGroupExistenceRequest {
+            subscription_id: "sub1"
+            resource_group_name: "rg-check"
+        })?
+        assert exists
+    }
+
+    provide {
+        azure.core.Endpoint.Static(azure.resources.default_endpoint())
+        azure.core.Clock.Fixed(1_700_000_000)
+        azure.core.Random.Constant(0)
+        azure.core.RetryConfig.None
+        azure.core.TokenCredential.Static("tok", 1_900_000_000)
+        FlexMockTransport(.Head, want_url, .None, .None, .None, azure.core.HttpResponse { status: 404 })
+    } {
+        let exists = azure.resources.check_resource_group_existence(azure.resources.CheckResourceGroupExistenceRequest {
+            subscription_id: "sub1"
+            resource_group_name: "rg-check"
+        })?
+        assert !exists
+    }
+}
+
+test "ResourceGroups_Delete LRO polls to Succeeded" {
+    provide {
+        CallCounter.Mem
+        azure.core.Endpoint.Static(azure.resources.default_endpoint())
+        azure.core.Clock.Fixed(1_700_000_000)
+        azure.core.Random.Constant(0)
+        azure.core.RetryConfig.None
+        azure.core.TokenCredential.Static("tok", 1_900_000_000)
+        LroDeleteTransport
+    } {
+        let res = azure.resources.delete_resource_group_with_config(
+            azure.resources.DeleteResourceGroupRequest {
+                subscription_id: "sub1"
+                resource_group_name: "rg-del"
+            },
+            azure.core.LroPollConfig { max_polls: 5, default_poll_interval_ms: 10, max_poll_interval_ms: 100 },
+        )?
+        assert res.status == .Succeeded
+        assert res.polls == 2
+    }
+}
+
+test "Resources_ListByResourceGroup paginates across nextLink" {
+    provide {
+        CallCounter.Mem
+        azure.core.Endpoint.Static(azure.resources.default_endpoint())
+        azure.core.Clock.Fixed(1_700_000_000)
+        azure.core.Random.Constant(0)
+        azure.core.RetryConfig.None
+        azure.core.TokenCredential.Static("tok", 1_900_000_000)
+        ResourcesPaginatedTransport
+    } {
+        let all = azure.resources.list_resources_by_resource_group_all(
+            azure.resources.ListResourcesByResourceGroupRequest {
+                subscription_id: "sub1"
+                resource_group_name: "rg1"
+            },
+            5,
+        )?
+        assert all.len() == 2
+        assert all[0].name == .Some("res1")
+        assert all[1].name == .Some("res2")
+    }
+}

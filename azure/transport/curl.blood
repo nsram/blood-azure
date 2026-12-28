@@ -1,0 +1,222 @@
+namespace azure.transport
+
+priv const ERR_OK: i32 = 0
+priv const ERR_INVALID: i32 = -1
+priv const ERR_TIMEOUT: i32 = -2
+priv const ERR_CONNECT: i32 = -3
+priv const ERR_TLS: i32 = -4
+priv const ERR_TOO_LARGE: i32 = -5
+priv const ERR_IO: i32 = -6
+priv const ERR_OOM: i32 = -7
+
+/// Configuration for the native libcurl HTTP/HTTPS transport.
+/// TLS certificate and hostname verification are enabled by default.
+@derive(Eq)
+pub struct TransportConfig {
+    pub connect_timeout_ms: u32 = 10_000
+    pub total_timeout_ms: u32 = 30_000
+    pub max_response_bytes: u64 = 16_777_216
+    pub verify_tls: bool = true
+    pub ca_bundle_path: Option<str> = .None
+}
+
+/// Low-level C11 libcurl shim symbols from c/blood_azure_curl.c.
+pub shareable extern service Native {
+    priv fn http_send(
+        method: [u8],
+        url: [u8],
+        headers: [u8],
+        body: [u8],
+        ca_bundle: [u8],
+        connect_timeout_ms: u32,
+        total_timeout_ms: u32,
+        max_response_bytes: u64,
+        verify_tls: u32,
+    ) -> u64 = "blood_azure_http_send"
+
+    priv fn response_err_code(handle: u64) -> i32 = "blood_azure_response_err_code"
+    priv fn response_status(handle: u64) -> u16 = "blood_azure_response_status"
+    priv fn response_err_msg_len(handle: u64) -> std.ffi.CSize = "blood_azure_response_err_msg_len"
+    priv fn response_copy_err_msg(handle: u64, mut dst: [u8]) -> std.ffi.CSize = "blood_azure_response_copy_err_msg"
+    priv fn response_headers_len(handle: u64) -> std.ffi.CSize = "blood_azure_response_headers_len"
+    priv fn response_copy_headers(handle: u64, mut dst: [u8]) -> std.ffi.CSize = "blood_azure_response_copy_headers"
+    priv fn response_body_len(handle: u64) -> std.ffi.CSize = "blood_azure_response_body_len"
+    priv fn response_copy_body(handle: u64, mut dst: [u8]) -> std.ffi.CSize = "blood_azure_response_copy_body"
+    priv fn response_free(handle: u64) = "blood_azure_response_free"
+}
+
+priv fn method_str(m: azure.core.HttpMethod) -> str {
+    match m {
+        .Get => "GET"
+        .Head => "HEAD"
+        .Post => "POST"
+        .Put => "PUT"
+        .Patch => "PATCH"
+        .Delete => "DELETE"
+    }
+}
+
+/// Encodes headers as length-prefixed little-endian binary pairs:
+/// [u32_le name_len][name_bytes][u32_le val_len][val_bytes].
+pub fn encode_headers(headers: [azure.core.Header]) -> Vec<u8> {
+    let out = std.bytes.Bytes.new()
+    for h in headers {
+        let nb = std.bytes.of_str(h.name)
+        let vb = std.bytes.of_str(h.value)
+        out.push_u32_le(nb.len().to_u32())
+        out.push_bytes(nb.view_of())
+        out.push_u32_le(vb.len().to_u32())
+        out.push_bytes(vb.view_of())
+    }
+    std.bytes.Bytes.into_vec(move out)
+}
+
+priv fn read_u32_le(buf: [u8], off: u64) -> u64 {
+    buf[off].to_u64()
+        + buf[off + 1].to_u64() * 256
+        + buf[off + 2].to_u64() * 65536
+        + buf[off + 3].to_u64() * 16777216
+}
+
+/// Decodes length-prefixed binary headers returned by the C shim.
+pub fn decode_headers(buf: [u8]) -> Vec<azure.core.Header> {
+    let out: Vec<azure.core.Header> = []
+    let off: u64 = 0
+    while off + 4 <= buf.len() {
+        let name_len = read_u32_le(buf, off)
+        off += 4
+        if off + name_len + 4 > buf.len() { break }
+        let name_bytes = buf[off..(off + name_len)]
+        off += name_len
+        let val_len = read_u32_le(buf, off)
+        off += 4
+        if off + val_len > buf.len() { break }
+        let val_bytes = buf[off..(off + val_len)]
+        off += val_len
+        let name = std.text.from_utf8_slice(name_bytes) ?? ""
+        let value = std.text.from_utf8_slice(val_bytes) ?? ""
+        if !name.is_empty() {
+            out.push(azure.core.Header { name, value })
+        }
+    }
+    out
+}
+
+priv fn map_error(code: i32, msg: str) -> azure.core.AzureError {
+    let detail = if msg.is_empty() { "HTTP transport error (${code})" } else { msg.clone() }
+    if code == ERR_INVALID {
+        azure.core.AzureError {
+            kind: .Config
+            code: .Some("InvalidRequest")
+            message: detail
+        }
+    } else if code == ERR_TIMEOUT {
+        azure.core.AzureError {
+            kind: .Timeout
+            code: .Some("RequestTimeout")
+            message: detail
+        }
+    } else if code == ERR_CONNECT {
+        azure.core.AzureError {
+            kind: .Transport
+            code: .Some("ConnectError")
+            message: detail
+        }
+    } else if code == ERR_TLS {
+        azure.core.AzureError {
+            kind: .Transport
+            code: .Some("TlsError")
+            message: detail
+        }
+    } else if code == ERR_TOO_LARGE {
+        azure.core.AzureError {
+            kind: .Transport
+            code: .Some("ResponseTooLarge")
+            message: detail
+        }
+    } else if code == ERR_OOM {
+        azure.core.AzureError {
+            kind: .Transport
+            code: .Some("OutOfMemory")
+            message: detail
+        }
+    } else {
+        azure.core.AzureError {
+            kind: .Transport
+            code: .Some("TransportError")
+            message: detail
+        }
+    }
+}
+
+/// Native libcurl layer implementing azure.core.Transport.
+pub layer CurlTransport(cfg: TransportConfig): azure.core.Transport needs { Native } {
+    fn send(req: azure.core.HttpRequest) -> azure.core.HttpResponse fails { azure.core.AzureError } {
+        let m_bytes = std.bytes.of_str(method_str(req.method))
+        let u_bytes = std.bytes.of_str(req.url)
+        let h_bytes = encode_headers(req.headers.view_of())
+        let ca_bytes: Vec<u8> = match cfg.ca_bundle_path {
+            .Some(p) => std.bytes.of_str(p)
+            .None => []
+        }
+        let verify_flag: u32 = if cfg.verify_tls { 1 } else { 0 }
+
+        let handle = Native.http_send(
+            m_bytes.view_of(),
+            u_bytes.view_of(),
+            h_bytes.view_of(),
+            req.body.view_of(),
+            ca_bytes.view_of(),
+            cfg.connect_timeout_ms,
+            cfg.total_timeout_ms,
+            cfg.max_response_bytes,
+            verify_flag,
+        )
+        if handle == 0 {
+            fail azure.core.AzureError {
+                kind: .Transport
+                code: .Some("OutOfMemory")
+                message: "Native transport failed to allocate response handle"
+            }
+        }
+        defer Native.response_free(handle)
+
+        let err_code = Native.response_err_code(handle)
+        if err_code != ERR_OK {
+            let msg_len = Native.response_err_msg_len(handle).to_u64()
+            let msg: str = ""
+            if msg_len > 0 {
+                let buf = Vec.filled<u8>(msg_len, 0)
+                let copied = Native.response_copy_err_msg(handle, mut buf.items.slice_mut(0, msg_len)).to_u64()
+                msg = std.text.from_utf8(buf.slice(0, copied)) ?? ""
+            }
+            fail map_error(err_code, msg)
+        }
+
+        let status = Native.response_status(handle)
+
+        let hdr_len = Native.response_headers_len(handle).to_u64()
+        let resp_headers: Vec<azure.core.Header> = if hdr_len > 0 {
+            let hbuf = Vec.filled<u8>(hdr_len, 0)
+            let copied = Native.response_copy_headers(handle, mut hbuf.items.slice_mut(0, hdr_len)).to_u64()
+            decode_headers(hbuf.slice(0, copied).view_of())
+        } else {
+            []
+        }
+
+        let body_len = Native.response_body_len(handle).to_u64()
+        let resp_body: Vec<u8> = if body_len > 0 {
+            let bbuf = Vec.filled<u8>(body_len, 0)
+            let copied = Native.response_copy_body(handle, mut bbuf.items.slice_mut(0, body_len)).to_u64()
+            if copied == body_len { bbuf } else { bbuf.slice(0, copied) }
+        } else {
+            []
+        }
+
+        azure.core.HttpResponse {
+            status
+            headers: resp_headers
+            body: resp_body
+        }
+    }
+}

@@ -1,0 +1,444 @@
+{
+  "irVersion": "0.2.0",
+  "protocol": "arm-json",
+  "source": {
+    "repo": "Azure/azure-rest-api-specs",
+    "commit": "699b1cecd72ba8c3fb61586603b1225b0abfcb20",
+    "specPath": "specification/resources/resource-manager/Microsoft.Resources/resources/stable/2025-04-01/resources.json",
+    "apiVersion": "2025-04-01"
+  },
+  "service": {
+    "name": "resources",
+    "packageName": "azure.resources",
+    "namespace": "azure.resources",
+    "title": "Microsoft.Resources",
+    "apiVersion": "2025-04-01",
+    "defaultEndpoint": "https://management.azure.com",
+    "defaultScope": "https://management.azure.com/.default"
+  },
+  "schemas": {
+    "ResourceGroupProperties": {
+      "kind": "struct",
+      "json": true,
+      "description": "The resource group properties.",
+      "fields": [
+        {
+          "name": "provisioning_state",
+          "wireName": "provisioningState",
+          "type": "string",
+          "required": false,
+          "description": "The provisioning state."
+        }
+      ]
+    },
+    "ResourceGroup": {
+      "kind": "struct",
+      "json": true,
+      "description": "Resource group information.",
+      "fields": [
+        {
+          "name": "id",
+          "wireName": "id",
+          "type": "string",
+          "required": false,
+          "description": "The ID of the resource group."
+        },
+        {
+          "name": "name",
+          "wireName": "name",
+          "type": "string",
+          "required": false,
+          "description": "The name of the resource group."
+        },
+        {
+          "name": "type_name",
+          "wireName": "type",
+          "type": "string",
+          "required": false,
+          "description": "The type of the resource group."
+        },
+        {
+          "name": "properties",
+          "wireName": "properties",
+          "type": "ResourceGroupProperties",
+          "required": false,
+          "description": "The resource group properties."
+        },
+        {
+          "name": "location",
+          "wireName": "location",
+          "type": "string",
+          "required": true,
+          "description": "The location of the resource group."
+        },
+        {
+          "name": "managed_by",
+          "wireName": "managedBy",
+          "type": "string",
+          "required": false,
+          "description": "The ID of the resource that manages this resource group."
+        },
+        {
+          "name": "tags",
+          "wireName": "tags",
+          "type": "map<string,string>",
+          "required": false,
+          "description": "The tags attached to the resource group."
+        }
+      ]
+    },
+    "ResourceGroupListResult": {
+      "kind": "struct",
+      "json": true,
+      "description": "The response of a ResourceGroup list operation.",
+      "fields": [
+        {
+          "name": "value",
+          "wireName": "value",
+          "type": "array<ResourceGroup>",
+          "required": true,
+          "description": "An array of resource groups."
+        },
+        {
+          "name": "next_link",
+          "wireName": "nextLink",
+          "type": "string",
+          "required": false,
+          "description": "The URL to use for getting the next set of results."
+        }
+      ]
+    },
+    "GenericResourceExpanded": {
+      "kind": "struct",
+      "json": true,
+      "description": "Resource information returned by Resources_ListByResourceGroup.",
+      "fields": [
+        {
+          "name": "id",
+          "wireName": "id",
+          "type": "string",
+          "required": false,
+          "description": "Resource ID."
+        },
+        {
+          "name": "name",
+          "wireName": "name",
+          "type": "string",
+          "required": false,
+          "description": "Resource name."
+        },
+        {
+          "name": "type_name",
+          "wireName": "type",
+          "type": "string",
+          "required": false,
+          "description": "Resource type."
+        },
+        {
+          "name": "location",
+          "wireName": "location",
+          "type": "string",
+          "required": false,
+          "description": "Resource location."
+        },
+        {
+          "name": "kind",
+          "wireName": "kind",
+          "type": "string",
+          "required": false,
+          "description": "The kind of the resource."
+        },
+        {
+          "name": "managed_by",
+          "wireName": "managedBy",
+          "type": "string",
+          "required": false,
+          "description": "ID of the resource that manages this resource."
+        },
+        {
+          "name": "provisioning_state",
+          "wireName": "provisioningState",
+          "type": "string",
+          "required": false,
+          "description": "The provisioning state of the resource."
+        },
+        {
+          "name": "tags",
+          "wireName": "tags",
+          "type": "map<string,string>",
+          "required": false,
+          "description": "Resource tags."
+        }
+      ]
+    },
+    "ResourceListResult": {
+      "kind": "struct",
+      "json": true,
+      "description": "Paged collection of GenericResourceExpanded items",
+      "fields": [
+        {
+          "name": "value",
+          "wireName": "value",
+          "type": "array<GenericResourceExpanded>",
+          "required": true,
+          "description": "An array of resources."
+        },
+        {
+          "name": "next_link",
+          "wireName": "nextLink",
+          "type": "string",
+          "required": false,
+          "description": "The URL to use for getting the next set of results."
+        }
+      ]
+    }
+  },
+  "operations": [
+    {
+      "operationId": "ResourceGroups_List",
+      "fnName": "list_resource_groups",
+      "requestType": "ListResourceGroupsRequest",
+      "description": "Gets all the resource groups for a subscription.",
+      "httpMethod": "GET",
+      "pathTemplate": "/subscriptions/{subscriptionId}/resourcegroups",
+      "parameters": [
+        {
+          "name": "subscriptionId",
+          "field": "subscription_id",
+          "in": "path",
+          "required": true,
+          "type": "string"
+        },
+        {
+          "name": "api-version",
+          "in": "query",
+          "required": true,
+          "type": "string",
+          "constantValue": "2025-04-01"
+        },
+        {
+          "name": "$filter",
+          "field": "filter",
+          "in": "query",
+          "required": false,
+          "type": "string"
+        },
+        {
+          "name": "$top",
+          "field": "top",
+          "in": "query",
+          "required": false,
+          "type": "i32"
+        }
+      ],
+      "responseKind": "json",
+      "responseType": "ResourceGroupListResult",
+      "pagination": {
+        "kind": "armNextLink",
+        "itemType": "ResourceGroup"
+      }
+    },
+    {
+      "operationId": "ResourceGroups_Get",
+      "fnName": "get_resource_group",
+      "requestType": "GetResourceGroupRequest",
+      "description": "Gets a resource group.",
+      "httpMethod": "GET",
+      "pathTemplate": "/subscriptions/{subscriptionId}/resourcegroups/{resourceGroupName}",
+      "parameters": [
+        {
+          "name": "subscriptionId",
+          "field": "subscription_id",
+          "in": "path",
+          "required": true,
+          "type": "string"
+        },
+        {
+          "name": "resourceGroupName",
+          "field": "resource_group_name",
+          "in": "path",
+          "required": true,
+          "type": "string"
+        },
+        {
+          "name": "api-version",
+          "in": "query",
+          "required": true,
+          "type": "string",
+          "constantValue": "2025-04-01"
+        }
+      ],
+      "responseKind": "json",
+      "responseType": "ResourceGroup"
+    },
+    {
+      "operationId": "ResourceGroups_CreateOrUpdate",
+      "fnName": "create_or_update_resource_group",
+      "requestType": "CreateOrUpdateResourceGroupRequest",
+      "description": "Creates or updates a resource group.",
+      "httpMethod": "PUT",
+      "pathTemplate": "/subscriptions/{subscriptionId}/resourcegroups/{resourceGroupName}",
+      "parameters": [
+        {
+          "name": "subscriptionId",
+          "field": "subscription_id",
+          "in": "path",
+          "required": true,
+          "type": "string"
+        },
+        {
+          "name": "resourceGroupName",
+          "field": "resource_group_name",
+          "in": "path",
+          "required": true,
+          "type": "string"
+        },
+        {
+          "name": "api-version",
+          "in": "query",
+          "required": true,
+          "type": "string",
+          "constantValue": "2025-04-01"
+        }
+      ],
+      "bodyParam": {
+        "field": "body",
+        "type": "ResourceGroup",
+        "encoding": "json"
+      },
+      "responseKind": "json",
+      "responseType": "ResourceGroup"
+    },
+    {
+      "operationId": "ResourceGroups_Delete",
+      "fnName": "delete_resource_group",
+      "requestType": "DeleteResourceGroupRequest",
+      "description": "When you delete a resource group, all of its resources are also deleted. Deleting a resource group deletes all of its template deployments and currently stored operations.",
+      "httpMethod": "DELETE",
+      "pathTemplate": "/subscriptions/{subscriptionId}/resourcegroups/{resourceGroupName}",
+      "parameters": [
+        {
+          "name": "subscriptionId",
+          "field": "subscription_id",
+          "in": "path",
+          "required": true,
+          "type": "string"
+        },
+        {
+          "name": "resourceGroupName",
+          "field": "resource_group_name",
+          "in": "path",
+          "required": true,
+          "type": "string"
+        },
+        {
+          "name": "forceDeletionTypes",
+          "field": "force_deletion_types",
+          "in": "query",
+          "required": false,
+          "type": "string"
+        },
+        {
+          "name": "api-version",
+          "in": "query",
+          "required": true,
+          "type": "string",
+          "constantValue": "2025-04-01"
+        }
+      ],
+      "responseKind": "lro",
+      "responseType": "azure.core.LroResult"
+    },
+    {
+      "operationId": "ResourceGroups_CheckExistence",
+      "fnName": "check_resource_group_existence",
+      "requestType": "CheckResourceGroupExistenceRequest",
+      "description": "Checks whether a resource group exists.",
+      "httpMethod": "HEAD",
+      "pathTemplate": "/subscriptions/{subscriptionId}/resourcegroups/{resourceGroupName}",
+      "parameters": [
+        {
+          "name": "subscriptionId",
+          "field": "subscription_id",
+          "in": "path",
+          "required": true,
+          "type": "string"
+        },
+        {
+          "name": "resourceGroupName",
+          "field": "resource_group_name",
+          "in": "path",
+          "required": true,
+          "type": "string"
+        },
+        {
+          "name": "api-version",
+          "in": "query",
+          "required": true,
+          "type": "string",
+          "constantValue": "2025-04-01"
+        }
+      ],
+      "responseKind": "headExists",
+      "responseType": "bool"
+    },
+    {
+      "operationId": "Resources_ListByResourceGroup",
+      "fnName": "list_resources_by_resource_group",
+      "requestType": "ListResourcesByResourceGroupRequest",
+      "description": "Get all the resources for a resource group.",
+      "httpMethod": "GET",
+      "pathTemplate": "/subscriptions/{subscriptionId}/resourcegroups/{resourceGroupName}/resources",
+      "parameters": [
+        {
+          "name": "subscriptionId",
+          "field": "subscription_id",
+          "in": "path",
+          "required": true,
+          "type": "string"
+        },
+        {
+          "name": "resourceGroupName",
+          "field": "resource_group_name",
+          "in": "path",
+          "required": true,
+          "type": "string"
+        },
+        {
+          "name": "api-version",
+          "in": "query",
+          "required": true,
+          "type": "string",
+          "constantValue": "2025-04-01"
+        },
+        {
+          "name": "$filter",
+          "field": "filter",
+          "in": "query",
+          "required": false,
+          "type": "string"
+        },
+        {
+          "name": "$expand",
+          "field": "expand",
+          "in": "query",
+          "required": false,
+          "type": "string"
+        },
+        {
+          "name": "$top",
+          "field": "top",
+          "in": "query",
+          "required": false,
+          "type": "i32"
+        }
+      ],
+      "responseKind": "json",
+      "responseType": "ResourceListResult",
+      "pagination": {
+        "kind": "armNextLink",
+        "itemType": "GenericResourceExpanded"
+      }
+    }
+  ]
+}

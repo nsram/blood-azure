@@ -1,0 +1,422 @@
+{
+  "irVersion": "0.2.0",
+  "protocol": "storage-queue",
+  "source": {
+    "repo": "Azure/azure-rest-api-specs",
+    "commit": "699b1cecd72ba8c3fb61586603b1225b0abfcb20",
+    "specPath": "specification/storage/data-plane/QueueStorage/stable/2018-03-28/queue.json",
+    "apiVersion": "2018-03-28"
+  },
+  "service": {
+    "name": "storage.queue",
+    "packageName": "azure.storage.queue",
+    "namespace": "azure.storage.queue",
+    "title": "Azure Storage Queue Service",
+    "apiVersion": "2018-03-28",
+    "defaultScope": "https://storage.azure.com/.default"
+  },
+  "schemas": {
+    "StorageVoidResponse": {
+      "kind": "struct",
+      "json": false,
+      "description": "Response metadata for empty-body Azure Queue Storage operations.",
+      "fields": [
+        {
+          "name": "request_id",
+          "type": "string",
+          "required": false,
+          "description": "x-ms-request-id response header."
+        }
+      ]
+    },
+    "QueueItem": {
+      "kind": "struct",
+      "json": false,
+      "description": "A queue entry returned by Service_ListQueuesSegment.",
+      "fields": [
+        {
+          "name": "name",
+          "type": "string",
+          "required": true,
+          "description": "Queue name."
+        }
+      ]
+    },
+    "ListQueuesResponse": {
+      "kind": "struct",
+      "json": false,
+      "description": "Page of queues returned by Service_ListQueuesSegment.",
+      "fields": [
+        {
+          "name": "queues",
+          "type": "array<QueueItem>",
+          "required": true,
+          "description": "Queues in this page."
+        },
+        {
+          "name": "next_marker",
+          "type": "string",
+          "required": false,
+          "description": "Continuation marker when more pages exist."
+        },
+        {
+          "name": "request_id",
+          "type": "string",
+          "required": false,
+          "description": "x-ms-request-id response header."
+        }
+      ]
+    },
+    "EnqueuedMessage": {
+      "kind": "struct",
+      "json": false,
+      "description": "Receipt returned when enqueuing a queue message.",
+      "fields": [
+        {
+          "name": "message_id",
+          "type": "string",
+          "required": true,
+          "description": "The ID of the enqueued message."
+        },
+        {
+          "name": "pop_receipt",
+          "type": "string",
+          "required": true,
+          "description": "Opaque pop receipt required to delete or update the message."
+        },
+        {
+          "name": "insertion_time",
+          "type": "string",
+          "required": false,
+          "description": "UTC insertion timestamp."
+        },
+        {
+          "name": "expiration_time",
+          "type": "string",
+          "required": false,
+          "description": "UTC expiration timestamp."
+        },
+        {
+          "name": "time_next_visible",
+          "type": "string",
+          "required": false,
+          "description": "UTC time when message becomes visible again."
+        },
+        {
+          "name": "request_id",
+          "type": "string",
+          "required": false,
+          "description": "x-ms-request-id response header."
+        }
+      ]
+    },
+    "DequeuedMessage": {
+      "kind": "struct",
+      "json": false,
+      "description": "A message dequeued from an Azure Storage Queue.",
+      "fields": [
+        {
+          "name": "message_id",
+          "type": "string",
+          "required": true,
+          "description": "Message identifier."
+        },
+        {
+          "name": "pop_receipt",
+          "type": "string",
+          "required": true,
+          "description": "Opaque pop receipt required to delete this message."
+        },
+        {
+          "name": "message_text",
+          "type": "string",
+          "required": true,
+          "description": "Decoded message text."
+        },
+        {
+          "name": "dequeue_count",
+          "type": "u64",
+          "required": false,
+          "description": "Number of times this message has been dequeued."
+        },
+        {
+          "name": "insertion_time",
+          "type": "string",
+          "required": false,
+          "description": "UTC insertion timestamp."
+        },
+        {
+          "name": "expiration_time",
+          "type": "string",
+          "required": false,
+          "description": "UTC expiration timestamp."
+        },
+        {
+          "name": "time_next_visible",
+          "type": "string",
+          "required": false,
+          "description": "UTC time when message becomes visible again."
+        }
+      ]
+    },
+    "PeekedMessage": {
+      "kind": "struct",
+      "json": false,
+      "description": "A message peeked from an Azure Storage Queue without changing visibility.",
+      "fields": [
+        {
+          "name": "message_id",
+          "type": "string",
+          "required": true,
+          "description": "Message identifier."
+        },
+        {
+          "name": "message_text",
+          "type": "string",
+          "required": true,
+          "description": "Decoded message text."
+        },
+        {
+          "name": "dequeue_count",
+          "type": "u64",
+          "required": false,
+          "description": "Number of times this message has been dequeued."
+        },
+        {
+          "name": "insertion_time",
+          "type": "string",
+          "required": false,
+          "description": "UTC insertion timestamp."
+        },
+        {
+          "name": "expiration_time",
+          "type": "string",
+          "required": false,
+          "description": "UTC expiration timestamp."
+        }
+      ]
+    }
+  },
+  "operations": [
+    {
+      "operationId": "Queue_Create",
+      "fnName": "create_queue",
+      "requestType": "CreateQueueRequest",
+      "description": "creates a new queue under the given account.",
+      "httpMethod": "PUT",
+      "pathTemplate": "/{queueName}",
+      "parameters": [
+        {
+          "name": "queueName",
+          "field": "queue",
+          "in": "path",
+          "required": true,
+          "type": "string"
+        }
+      ],
+      "responseKind": "storageVoid",
+      "responseType": "StorageVoidResponse"
+    },
+    {
+      "operationId": "Queue_Delete",
+      "fnName": "delete_queue",
+      "requestType": "DeleteQueueRequest",
+      "description": "operation permanently deletes the specified queue",
+      "httpMethod": "DELETE",
+      "pathTemplate": "/{queueName}",
+      "parameters": [
+        {
+          "name": "queueName",
+          "field": "queue",
+          "in": "path",
+          "required": true,
+          "type": "string"
+        }
+      ],
+      "responseKind": "storageVoid",
+      "responseType": "StorageVoidResponse"
+    },
+    {
+      "operationId": "Service_ListQueuesSegment",
+      "fnName": "list_queues",
+      "requestType": "ListQueuesRequest",
+      "description": "The List Queues Segment operation returns a list of the queues under the specified account",
+      "httpMethod": "GET",
+      "pathTemplate": "/",
+      "parameters": [
+        {
+          "name": "comp",
+          "in": "query",
+          "required": true,
+          "type": "string",
+          "constantValue": "list"
+        },
+        {
+          "name": "prefix",
+          "field": "prefix",
+          "in": "query",
+          "required": false,
+          "type": "string"
+        },
+        {
+          "name": "marker",
+          "field": "marker",
+          "in": "query",
+          "required": false,
+          "type": "string"
+        },
+        {
+          "name": "maxresults",
+          "field": "max_results",
+          "in": "query",
+          "required": false,
+          "type": "u32"
+        }
+      ],
+      "responseKind": "storageListQueues",
+      "responseType": "ListQueuesResponse",
+      "pagination": {
+        "kind": "storageMarker",
+        "itemType": "QueueItem",
+        "itemsField": "queues"
+      }
+    },
+    {
+      "operationId": "Messages_Enqueue",
+      "fnName": "enqueue_message",
+      "requestType": "EnqueueMessageRequest",
+      "description": "The Enqueue operation adds a new message to the back of the message queue. A visibility timeout can also be specified to make the message invisible until the visibility timeout expires. A message must be in a format that can be included in an XML request with UTF-8 encoding. The encoded message can be up to 64 KB in size for versions 2011-08-18 and newer, or 8 KB in size for previous versions.",
+      "httpMethod": "POST",
+      "pathTemplate": "/{queueName}/messages",
+      "parameters": [
+        {
+          "name": "queueName",
+          "field": "queue",
+          "in": "path",
+          "required": true,
+          "type": "string"
+        },
+        {
+          "name": "visibilitytimeout",
+          "field": "visibility_timeout",
+          "in": "query",
+          "required": false,
+          "type": "i32"
+        },
+        {
+          "name": "messagettl",
+          "field": "message_ttl",
+          "in": "query",
+          "required": false,
+          "type": "i32"
+        }
+      ],
+      "bodyParam": {
+        "field": "message_text",
+        "type": "string",
+        "encoding": "queueMessageXml"
+      },
+      "responseKind": "storageEnqueueMessage",
+      "responseType": "EnqueuedMessage"
+    },
+    {
+      "operationId": "Messages_Dequeue",
+      "fnName": "dequeue_messages",
+      "requestType": "DequeueMessagesRequest",
+      "description": "The Dequeue operation retrieves one or more messages from the front of the queue.",
+      "httpMethod": "GET",
+      "pathTemplate": "/{queueName}/messages",
+      "parameters": [
+        {
+          "name": "queueName",
+          "field": "queue",
+          "in": "path",
+          "required": true,
+          "type": "string"
+        },
+        {
+          "name": "numofmessages",
+          "field": "num_of_messages",
+          "in": "query",
+          "required": false,
+          "type": "u32"
+        },
+        {
+          "name": "visibilitytimeout",
+          "field": "visibility_timeout",
+          "in": "query",
+          "required": false,
+          "type": "i32"
+        }
+      ],
+      "responseKind": "storageDequeueMessages",
+      "responseType": "Vec<DequeuedMessage>"
+    },
+    {
+      "operationId": "Messages_Peek",
+      "fnName": "peek_messages",
+      "requestType": "PeekMessagesRequest",
+      "description": "The Peek operation retrieves one or more messages from the front of the queue, but does not alter the visibility of the message.",
+      "httpMethod": "GET",
+      "pathTemplate": "/{queueName}/messages",
+      "parameters": [
+        {
+          "name": "queueName",
+          "field": "queue",
+          "in": "path",
+          "required": true,
+          "type": "string"
+        },
+        {
+          "name": "peekonly",
+          "in": "query",
+          "required": true,
+          "type": "string",
+          "constantValue": "true"
+        },
+        {
+          "name": "numofmessages",
+          "field": "num_of_messages",
+          "in": "query",
+          "required": false,
+          "type": "u32"
+        }
+      ],
+      "responseKind": "storagePeekMessages",
+      "responseType": "Vec<PeekedMessage>"
+    },
+    {
+      "operationId": "MessageId_Delete",
+      "fnName": "delete_message",
+      "requestType": "DeleteMessageRequest",
+      "description": "The Delete operation deletes the specified message.",
+      "httpMethod": "DELETE",
+      "pathTemplate": "/{queueName}/messages/{messageid}",
+      "parameters": [
+        {
+          "name": "queueName",
+          "field": "queue",
+          "in": "path",
+          "required": true,
+          "type": "string"
+        },
+        {
+          "name": "messageid",
+          "field": "message_id",
+          "in": "path",
+          "required": true,
+          "type": "string"
+        },
+        {
+          "name": "popreceipt",
+          "field": "pop_receipt",
+          "in": "query",
+          "required": true,
+          "type": "string"
+        }
+      ],
+      "responseKind": "storageVoid",
+      "responseType": "StorageVoidResponse"
+    }
+  ]
+}

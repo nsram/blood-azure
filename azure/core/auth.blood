@@ -1,0 +1,30 @@
+namespace azure.core
+
+/// An OAuth2 bearer access token.
+/// Never log or include `token` in error messages or diagnostics.
+pub struct AccessToken {
+    pub token: str
+    pub expires_on_unix_s: i64
+}
+
+/// Effect interface for acquiring OAuth2 access tokens for an Azure scope.
+pub service TokenCredential {
+    fn get_token(scope: str) -> AccessToken fails { AzureError }
+}
+
+/// Static bearer token credential layer for offline testing.
+pub layer TokenCredential.Static(token: str, expires_on_unix_s: i64): TokenCredential {
+    fn get_token(_scope: str) -> AccessToken {
+        AccessToken { token: token.clone(), expires_on_unix_s }
+    }
+}
+
+/// Failing credential layer for testing auth error handling.
+pub layer TokenCredential.Failing(message: str): TokenCredential {
+    fn get_token(_scope: str) -> AccessToken fails { AzureError } {
+        fail AzureError {
+            kind: .Auth
+            message: message.clone()
+        }
+    }
+}

@@ -1,0 +1,364 @@
+namespace azure.core
+
+test "encode_path_segment escapes reserved characters" {
+    assert encode_path_segment("my-rg_01.test") == "my-rg_01.test"
+    assert encode_path_segment("rg/with space") == "rg%2Fwith%20space"
+}
+
+test "build_url preserves dollar query names and encodes values" {
+    let q: Vec<QueryParam> = [
+        QueryParam { name: "api-version", value: "2025-04-01" },
+        QueryParam { name: "$$filter", value: "tagName eq 'env'" },
+        QueryParam { name: "$$top", value: "10" },
+    ]
+    let url = build_url("https://management.azure.com/", "/subscriptions/sub-1/resourcegroups", q.view_of())
+    assert url == "https://management.azure.com/subscriptions/sub-1/resourcegroups?api-version=2025-04-01&$$filter=tagName%20eq%20%27env%27&$$top=10"
+}
+
+test "find_header matches case-insensitively" {
+    let hs: Vec<Header> = [
+        Header { name: "X-Ms-Request-Id", value: "req-123" },
+        Header { name: "Retry-After", value: "15" },
+    ]
+    assert find_header(hs.view_of(), "x-ms-request-id") == .Some("req-123")
+    assert find_header(hs.view_of(), "RETRY-AFTER") == .Some("15")
+    assert find_header(hs.view_of(), "missing") == .None
+}
+
+
+priv struct SpyState {
+    pub attempts: u32 = 0
+    pub slept: u64 = 0
+}
+
+priv service RetrySpy {
+    fn record_attempt() -> u32
+    fn record_sleep(ms: u64)
+    fn attempts() -> u32
+    fn total_sleep_ms() -> u64
+}
+
+priv layer RetrySpy.Mem: RetrySpy {
+    let state: std.sync.Mutex<SpyState> = std.sync.Mutex.new(SpyState {})
+
+    fn record_attempt() -> u32 {
+        state.with { mut s =>
+            s.attempts += 1
+            s.attempts
+        }
+    }
+
+    fn record_sleep(ms: u64) {
+        state.with { mut s => s.slept += ms }
+    }
+
+    fn attempts() -> u32 { state.with { mut s => s.attempts } }
+    fn total_sleep_ms() -> u64 { state.with { mut s => s.slept } }
+}
+
+priv layer FlakyGetTransport: Transport needs { RetrySpy } {
+    fn send(_req: HttpRequest) -> HttpResponse fails { AzureError } {
+        let n = RetrySpy.record_attempt()
+        if n == 1 {
+            HttpResponse {
+                status: 429
+                headers: [Header { name: "x-ms-retry-after-ms", value: "10" }]
+                body: std.bytes.of_str("{\"error\":{\"code\":\"TooManyRequests\",\"message\":\"slow down\"}}")
+            }
+        } else {
+            HttpResponse { status: 200, headers: [], body: std.bytes.of_str("{}") }
+        }
+    }
+}
+
+priv layer Always503Transport: Transport needs { RetrySpy } {
+    fn send(_req: HttpRequest) -> HttpResponse fails { AzureError } {
+        let _ = RetrySpy.record_attempt()
+        HttpResponse { status: 503, headers: [], body: [] }
+    }
+}
+
+priv layer SpyClock: Clock needs { RetrySpy } {
+    fn now_unix_s() -> i64 { 1_700_000_000 }
+    fn sleep_ms(ms: u64) { RetrySpy.record_sleep(ms) }
+}
+
+test "parse_retry_after_ms honors priority and units" {
+    let h1: Vec<Header> = [
+        Header { name: "Retry-After", value: "5" },
+        Header { name: "x-ms-retry-after-ms", value: "250" },
+    ]
+    assert parse_retry_after_ms(h1.view_of()) == .Some(250)
+
+    let h2: Vec<Header> = [Header { name: "retry-after-ms", value: "75" }]
+    assert parse_retry_after_ms(h2.view_of()) == .Some(75)
+
+    let h3: Vec<Header> = [Header { name: "Retry-After", value: "3" }]
+    assert parse_retry_after_ms(h3.view_of()) == .Some(3000)
+
+    let h4: Vec<Header> = [Header { name: "Retry-After", value: "invalid" }]
+    assert parse_retry_after_ms(h4.view_of()) == .None
+}
+
+test "compute_backoff_ms respects exponential growth, jitter, and server cap" {
+    let p = RetryPolicy {
+        max_retries: 3
+        base_delay_ms: 100
+        max_delay_ms: 500
+        jitter_ratio_pct: 25
+    }
+    assert compute_backoff_ms(p, 0, 0, .None) == 100
+    assert compute_backoff_ms(p, 1, 0, .None) == 200
+    assert compute_backoff_ms(p, 2, 0, .None) == 400
+    assert compute_backoff_ms(p, 3, 0, .None) == 500
+    assert compute_backoff_ms(p, 0, 10, .None) == 110
+    assert compute_backoff_ms(p, 0, 999, .Some(42)) == 42
+    assert compute_backoff_ms(p, 0, 999, .Some(9999)) == 500
+}
+
+test "retry loop retries 429 on GET and skips retry on POST" {
+    provide {
+        RetrySpy.Mem,
+        FlakyGetTransport,
+        TokenCredential.Static("tok", 1_700_003_600),
+        SpyClock,
+        Random.Constant(0),
+        RetryConfig.Default,
+    } {
+        let res = send_request(.Get, "https://management.azure.com/test", "s", .None, false)?
+        assert res.status == 200
+        assert RetrySpy.attempts() == 2
+        assert RetrySpy.total_sleep_ms() == 10
+    }
+
+    provide {
+        RetrySpy.Mem,
+        Always503Transport,
+        TokenCredential.Static("tok", 1_700_003_600),
+        SpyClock,
+        Random.Constant(0),
+        RetryConfig.Default,
+    } {
+        let r = try send_request(.Post, "https://management.azure.com/test", "s", .None, false)
+        assert r.is_err()
+        assert RetrySpy.attempts() == 1
+        assert RetrySpy.total_sleep_ms() == 0
+    }
+}
+
+test "retry loop exhausts max_retries on persistent 503" {
+    provide {
+        RetrySpy.Mem,
+        Always503Transport,
+        TokenCredential.Static("tok", 1_700_003_600),
+        SpyClock,
+        Random.Constant(0),
+        RetryConfig.Custom(RetryPolicy {
+            max_retries: 2
+            base_delay_ms: 50
+            max_delay_ms: 500
+            jitter_ratio_pct: 0
+        }),
+    } {
+        let r = try send_request(.Get, "https://management.azure.com/test", "s", .None, false)
+        assert r.is_err()
+        if r is .Err(e) {
+            assert e.status == 503
+        }
+        assert RetrySpy.attempts() == 3
+        assert RetrySpy.total_sleep_ms() == 150
+    }
+}
+
+test "validate_next_link enforces exact origin and prevents scheme downgrade" {
+    let base = "https://management.azure.com/subscriptions/s1/resourcegroups?api-version=2025-04-01"
+    let ok = try validate_next_link(base, "https://MANAGEMENT.AZURE.COM/subscriptions/s1/resourcegroups?%24skiptoken=p2")
+    assert ok.is_ok()
+
+    let evil_host = try validate_next_link(base, "https://evil.example/steal")
+    assert evil_host.is_err()
+    if evil_host is .Err(e) {
+        assert e.code == .Some("UntrustedNextLink")
+    }
+
+    let downgrade = try validate_next_link(base, "http://management.azure.com/subscriptions/s1/resourcegroups?p=2")
+    assert downgrade.is_err()
+    if downgrade is .Err(e) {
+        assert e.code == .Some("UntrustedNextLink")
+    }
+
+    let port_mismatch = try validate_next_link("http://127.0.0.1:8080/a", "http://127.0.0.1:9090/b")
+    assert port_mismatch.is_err()
+
+    let userinfo = try validate_next_link(base, "https://user@management.azure.com/a")
+    assert userinfo.is_err()
+}
+
+priv layer LroSuccessTransport: Transport needs { RetrySpy } {
+    fn send(_req: HttpRequest) -> HttpResponse fails { AzureError } {
+        let n = RetrySpy.record_attempt()
+        if n == 1 {
+            return HttpResponse {
+                status: 200
+                headers: [Header { name: "Retry-After", value: "1" }]
+                body: std.bytes.of_str("{\"status\":\"InProgress\"}")
+            }
+        }
+        HttpResponse {
+            status: 200
+            body: std.bytes.of_str("{\"status\":\"Succeeded\"}")
+        }
+    }
+}
+
+priv layer LroFailTransport: Transport {
+    fn send(_req: HttpRequest) -> HttpResponse fails { AzureError } {
+        HttpResponse {
+            status: 200
+            body: std.bytes.of_str("{\"status\":\"Failed\",\"error\":{\"code\":\"DeleteConflict\",\"message\":\"Group still has locks\"}}")
+        }
+    }
+}
+
+priv layer LroSlowTransport: Transport {
+    fn send(_req: HttpRequest) -> HttpResponse fails { AzureError } {
+        HttpResponse { status: 202 }
+    }
+}
+
+test "xml escape unescape and tag extraction" {
+    let raw = "a & b <c> \"d\" 'e'"
+    let esc = xml_escape(raw)
+    assert esc == "a &amp; b &lt;c&gt; &quot;d&quot; &apos;e&apos;"
+    assert xml_unescape(esc) == raw
+    assert xml_unescape("&#65;&#x42;") == "AB"
+
+    let doc = "<?xml version=\"1.0\" encoding=\"utf-8\"?><EnumerationResults><Items><Item><Name>one &amp; two</Name></Item><Item><Name><![CDATA[three<4>]]></Name></Item></Items><NextMarker>m2</NextMarker></EnumerationResults>"
+    let blocks = xml_all_blocks(doc, "Item")
+    assert blocks.len() == 2
+    assert xml_tag_text(blocks[0], "Name") == .Some("one & two")
+    assert xml_tag_text(blocks[1], "Name") == .Some("three<4>")
+    assert xml_tag_nonempty(doc, "NextMarker") == .Some("m2")
+}
+
+test "decode storage xml error response" {
+    let xml = "<?xml version=\"1.0\" encoding=\"utf-8\"?><Error><Code>BlobNotFound</Code><Message>The specified blob does not exist.</Message></Error>"
+    let res = HttpResponse {
+        status: 404
+        headers: [
+            Header { name: "x-ms-error-code", value: "BlobNotFound" },
+            Header { name: "x-ms-request-id", value: "req-blob-404" },
+        ]
+        body: std.bytes.of_str(xml)
+    }
+    let err = decode_error_response(res)
+    assert err.kind == .Service
+    assert err.status == 404
+    assert err.code == .Some("BlobNotFound")
+    assert err.message == "The specified blob does not exist."
+    assert err.request_id == .Some("req-blob-404")
+}
+
+test "encode_path_segments preserves slashes" {
+    assert encode_path_segments("dir/sub dir/file+1.bin") == "dir/sub%20dir/file%2B1.bin"
+}
+
+test "lro polling succeeds via Azure-AsyncOperation and enforces origin" {
+    let initial = HttpResponse {
+        status: 202
+        headers: [
+            Header { name: "Azure-AsyncOperation", value: "https://management.azure.com/ops/123" },
+            Header { name: "Retry-After", value: "2" },
+        ]
+    }
+    provide {
+        RetrySpy.Mem,
+        LroSuccessTransport,
+        TokenCredential.Static("tok", 1_700_003_600),
+        SpyClock,
+        Random.Constant(0),
+        RetryConfig.None,
+    } {
+        let out = try poll_lro(
+            "https://management.azure.com/subscriptions/sub/resourcegroups/rg1",
+            initial,
+            "https://management.azure.com/.default",
+            LroPollConfig { max_polls: 5, default_poll_interval_ms: 500, max_poll_interval_ms: 5000 },
+        )
+        assert out.is_ok()
+        if out is .Ok(res) {
+            assert res.status == .Succeeded
+            assert res.polls == 2
+        }
+        assert RetrySpy.total_sleep_ms() == 3000
+
+        let bad_initial = HttpResponse {
+            status: 202
+            headers: [
+                Header { name: "Azure-AsyncOperation", value: "https://evil.example/ops/123" },
+            ]
+        }
+        let bad = try poll_lro(
+            "https://management.azure.com/subscriptions/sub/resourcegroups/rg1",
+            bad_initial,
+            "https://management.azure.com/.default",
+            LroPollConfig { max_polls: 5, default_poll_interval_ms: 500, max_poll_interval_ms: 5000 },
+        )
+        assert bad.is_err()
+        if bad is .Err(e) {
+            assert e.code == .Some("UntrustedNextLink")
+        }
+    }
+}
+
+test "lro polling handles Failed and max_polls timeout" {
+    let initial = HttpResponse {
+        status: 202
+        headers: [Header { name: "Location", value: "https://management.azure.com/ops/fail" }]
+    }
+    provide {
+        RetrySpy.Mem,
+        LroFailTransport,
+        TokenCredential.Static("tok", 1_700_003_600),
+        SpyClock,
+        Random.Constant(0),
+        RetryConfig.None,
+    } {
+        let out_fail = try poll_lro(
+            "https://management.azure.com/subscriptions/sub/resourcegroups/rg1",
+            initial,
+            "https://management.azure.com/.default",
+            LroPollConfig { max_polls: 3, default_poll_interval_ms: 10, max_poll_interval_ms: 100 },
+        )
+        assert out_fail.is_err()
+        if out_fail is .Err(ef) {
+            assert ef.kind == .LongRunningOperation
+            assert ef.code == .Some("DeleteConflict")
+        }
+    }
+
+    let initial2 = HttpResponse {
+        status: 202
+        headers: [Header { name: "Location", value: "https://management.azure.com/ops/slow" }]
+    }
+    provide {
+        RetrySpy.Mem,
+        LroSlowTransport,
+        TokenCredential.Static("tok", 1_700_003_600),
+        SpyClock,
+        Random.Constant(0),
+        RetryConfig.None,
+    } {
+        let out_to = try poll_lro(
+            "https://management.azure.com/subscriptions/sub/resourcegroups/rg1",
+            initial2,
+            "https://management.azure.com/.default",
+            LroPollConfig { max_polls: 2, default_poll_interval_ms: 10, max_poll_interval_ms: 100 },
+        )
+        assert out_to.is_err()
+        if out_to is .Err(et) {
+            assert et.kind == .Timeout
+            assert et.code == .Some("LroTimeout")
+        }
+    }
+}

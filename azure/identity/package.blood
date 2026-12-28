@@ -1,0 +1,9 @@
+/// Azure identity and OAuth2 token acquisition for blood-azure.
+Package {
+    name: "azure.identity"
+    version: "0.1.0"
+    caps: []
+    deps: [
+        Dep { name: "azure.core", caps: [] }
+    ]
+}

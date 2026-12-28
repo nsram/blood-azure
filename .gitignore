@@ -1,0 +1,30 @@
+# Upstream caches (pinned SHAs recorded in UPSTREAM.md)
+.upstream-cache/
+
+# Blood compiler caches and build outputs
+.blood/
+blood-store/
+target/
+build/
+dist/
+out/
+*.o
+*.a
+*.so
+*.dylib
+*.exe
+
+# Local live-test secrets and captured evidence (never commit)
+.env
+*.local.env
+conformance/live/.env
+conformance/live/evidence/*
+!conformance/live/evidence/.gitkeep
+
+# Node / JS / TS tooling
+node_modules/
+.cache/
+
+# OS / editor
+.DS_Store
+*.swp

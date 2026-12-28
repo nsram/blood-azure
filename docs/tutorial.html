@@ -1,0 +1,900 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>blood-azure tutorial: Azure from zero</title>
+<style>
+:root {
+  --bg: #ffffff; --fg: #1d2330; --muted: #4a5366; --line: #d5dae3;
+  --panel: #f4f6fa; --code-bg: #f1f3f7; --code-fg: #1d2330;
+  --link: #0b4fa8; --accent: #0b4fa8;
+  --warn-bg: #fff6e0; --warn-bd: #9a6700; --warn-fg: #5c3d00;
+  --secret-bg: #fdecec; --secret-bd: #b3261e; --secret-fg: #7a1712;
+  --note-bg: #eaf2fd; --note-bd: #0b4fa8; --note-fg: #0a3a7a;
+  --ok-bg: #e8f5ec; --ok-bd: #1e7a3a; --ok-fg: #14532a;
+  --svg-fill: #eef3fb; --svg-stroke: #3b4a66; --svg-text: #1d2330;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #12151c; --fg: #e6e9ef; --muted: #aab2c3; --line: #343b4a;
+    --panel: #1a1f2a; --code-bg: #1c2230; --code-fg: #e6e9ef;
+    --link: #8ab8ff; --accent: #8ab8ff;
+    --warn-bg: #332a12; --warn-bd: #e0b04a; --warn-fg: #f5dca0;
+    --secret-bg: #3a1c1a; --secret-bd: #f08a82; --secret-fg: #f7c2bd;
+    --note-bg: #16263d; --note-bd: #8ab8ff; --note-fg: #c9ddff;
+    --ok-bg: #15301f; --ok-bd: #6cc48a; --ok-fg: #c4ecd1;
+    --svg-fill: #1c2536; --svg-stroke: #8a97b0; --svg-text: #e6e9ef;
+  }
+}
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; }
+@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+body { margin: 0; padding-bottom: 28px; background: var(--bg); color: var(--fg); font: 16px/1.6 system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
+a { color: var(--link); }
+a:focus, button:focus { outline: 3px solid var(--accent); outline-offset: 2px; }
+.skip { position: absolute; left: -9999px; top: 0; background: var(--bg); padding: 8px; }
+.skip:focus { left: 8px; z-index: 10; }
+header.top { border-bottom: 1px solid var(--line); padding: 20px 24px 16px; }
+header.top h1 { margin: 0 0 6px; font-size: 1.9rem; line-height: 1.2; }
+header.top p { margin: 4px 0; }
+.badge { display: inline-block; border: 2px solid var(--warn-bd); color: var(--warn-fg); background: var(--warn-bg); border-radius: 4px; padding: 1px 8px; font-weight: 600; font-size: 0.9rem; }
+.layout { display: grid; grid-template-columns: 290px minmax(0, 1fr); gap: 32px; max-width: 1240px; margin: 0 auto; padding: 20px 24px 80px; }
+nav.toc { position: sticky; top: 12px; align-self: start; max-height: calc(100vh - 24px); overflow: auto; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; font-size: 0.93rem; }
+nav.toc h2 { font-size: 1rem; margin: 0 0 6px; }
+nav.toc ol { margin: 0; padding-left: 1.4em; }
+nav.toc li { margin: 3px 0; }
+nav.toc ol ol { padding-left: 1.1em; font-size: 0.9rem; }
+main { min-width: 0; }
+h2 { font-size: 1.55rem; margin-top: 2.4em; border-bottom: 1px solid var(--line); padding-bottom: 4px; }
+h3 { font-size: 1.22rem; margin-top: 1.8em; }
+h4 { font-size: 1.05rem; margin-top: 1.4em; }
+code { overflow-wrap: anywhere; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace; font-size: 0.9em; background: var(--code-bg); padding: 0 4px; border-radius: 3px; }
+pre { background: var(--code-bg); color: var(--code-fg); border: 1px solid var(--line); border-radius: 6px; padding: 12px 14px; overflow-x: auto; line-height: 1.45; }
+pre code { background: none; padding: 0; font-size: 0.88rem; }
+.pre-label { font-size: 0.82rem; color: var(--muted); margin: 14px 0 -8px; }
+table { border-collapse: collapse; width: 100%; margin: 12px 0 18px; font-size: 0.94rem; display: block; overflow-x: auto; }
+th, td { border: 1px solid var(--line); padding: 6px 9px; text-align: left; vertical-align: top; }
+th { background: var(--panel); }
+.callout { border: 1px solid var(--line); border-left: 6px solid; border-radius: 6px; padding: 10px 14px; margin: 16px 0; }
+.callout p:first-child { margin-top: 0; }
+.callout p:last-child { margin-bottom: 0; }
+.callout .label { font-weight: 700; }
+.warn { background: var(--warn-bg); border-left-color: var(--warn-bd); color: var(--warn-fg); }
+.secret { background: var(--secret-bg); border-left-color: var(--secret-bd); color: var(--secret-fg); }
+.note { background: var(--note-bg); border-left-color: var(--note-bd); color: var(--note-fg); }
+.ok { background: var(--ok-bg); border-left-color: var(--ok-bd); color: var(--ok-fg); }
+.callout a { color: inherit; text-decoration: underline; }
+figure { margin: 18px 0; }
+figure svg { max-width: 100%; height: auto; display: block; background: var(--bg); border: 1px solid var(--line); border-radius: 6px; }
+figcaption { font-size: 0.9rem; color: var(--muted); margin-top: 6px; }
+.aside { font-style: italic; color: var(--muted); border-left: 3px solid var(--line); padding-left: 10px; margin: 12px 0; }
+details { border: 1px solid var(--line); border-radius: 6px; padding: 8px 12px; margin: 12px 0; background: var(--panel); }
+summary { cursor: pointer; font-weight: 600; }
+dl.glossary dt { font-weight: 700; margin-top: 10px; }
+dl.glossary dd { margin-left: 0; }
+.totop { position: fixed; right: 6px; bottom: 6px; font-size: 12px; line-height: 17px; padding: 0 6px; border: 1px solid var(--muted); border-radius: 4px; background: var(--bg); color: var(--muted); text-decoration: none; z-index: 5; }
+@media (max-width: 860px) {
+  .layout { grid-template-columns: 1fr; gap: 16px; padding: 12px 14px 70px; }
+  nav.toc { position: static; max-height: none; }
+  header.top { padding: 16px 14px 12px; }
+}
+@media print { nav.toc, .totop { display: none; } .layout { display: block; } }
+</style>
+</head>
+<body id="top">
+<a class="skip" href="#main">Skip to content</a>
+<header class="top">
+  <h1>blood-azure tutorial: Azure from zero</h1>
+  <p><span class="badge">Experimental SDK (v0.1.0-pre)</span></p>
+  <p>A guide to <code>blood-azure</code>, an experimental Microsoft Azure SDK for the Blood programming language, written for a programmer who has never used a cloud provider. It explains the cloud, Azure vocabulary, identity, the four Azure services the SDK covers, and how an Azure REST call works. Then it shows how to build and test the SDK on your own computer at no cost, and how to run the optional live tests safely.</p>
+  <p>Live Azure validation (Phase 5) has not been run yet. Every result quoted in this tutorial comes from offline runs on a local computer.</p>
+</header>
+
+<div class="layout">
+<nav class="toc" aria-label="Table of contents">
+  <h2>Contents</h2>
+  <ol>
+    <li><a href="#cloud">What the cloud is</a></li>
+    <li><a href="#vocabulary">Core Azure vocabulary</a></li>
+    <li><a href="#identity">Identity and access</a></li>
+    <li><a href="#services">The four services blood-azure covers</a>
+      <ol>
+        <li><a href="#svc-resources">Resource groups</a></li>
+        <li><a href="#svc-blob">Blob Storage</a></li>
+        <li><a href="#svc-queue">Queue Storage</a></li>
+        <li><a href="#svc-keyvault">Key Vault Secrets</a></li>
+      </ol>
+    </li>
+    <li><a href="#rest">How a REST call to Azure works</a></li>
+    <li><a href="#design">How blood-azure is built</a></li>
+    <li><a href="#handson">Hands-on with zero cloud cost</a></li>
+    <li><a href="#tests">Running the tests yourself</a></li>
+    <li><a href="#live">Going live safely (optional)</a></li>
+    <li><a href="#troubleshooting">Troubleshooting and glossary</a></li>
+    <li><a href="#reading">Further reading</a></li>
+  </ol>
+</nav>
+
+<main id="main">
+
+<h2 id="cloud">1. What the cloud is</h2>
+<p>A cloud provider owns large fleets of computers in data centers and rents parts of them to customers over the internet. You send requests to the provider's servers, and the provider runs programs, stores data, or hosts services for you. You pay for what you use, such as gigabytes stored, requests made, or hours a machine runs.</p>
+<p>Microsoft Azure is one such provider. In Azure, each thing you create, such as a storage account or a key vault, is called a <em>resource</em>. You create and manage resources through web pages (the Azure portal), a command line tool (the Azure CLI, <code>az</code>), or HTTP requests to Azure's REST APIs. <code>blood-azure</code> is a library that sends those HTTP requests from Blood programs.</p>
+
+<h3 id="cloud-regions">Regions</h3>
+<p>A region is a geographic area where Microsoft runs data centers, such as <code>eastus</code> (Virginia, USA) or <code>westeurope</code> (Netherlands). When you create a resource you pick its region. The live-test scripts in this repository default to <code>eastus</code> and require a single region.</p>
+
+<h3 id="cloud-billing">Pay-per-use billing, free trials, and spending limits</h3>
+<p>Because billing follows usage, a resource you forget to delete keeps costing money. Three Azure features limit that risk for new users:</p>
+<ul>
+  <li>The <a href="https://azure.microsoft.com/free">Azure free account</a> includes a credit that lasts 30 days. The repository's cost-control document lists it as $200 of credit.</li>
+  <li>A <a href="https://learn.microsoft.com/en-us/azure/cost-management-billing/manage/spending-limit">spending limit</a> stops usage when the credit runs out, so the account does not start charging your card. Keep it on.</li>
+  <li><a href="https://learn.microsoft.com/en-us/azure/cost-management-billing/costs/tutorial-acm-create-budgets">Budget alerts</a> email you when spending crosses an amount you choose. They send notifications. They do not stop spending, and billing data can lag by hours.</li>
+</ul>
+<div class="callout warn"><p><span class="label">&#9888; Cost warning.</span> Anything you create in Azure can cost money until you delete it. Sections 7 and 8 of this tutorial run entirely on your own computer and cost nothing. Section 9 covers live Azure and is optional.</p></div>
+
+<h2 id="vocabulary">2. Core Azure vocabulary</h2>
+<p>Azure organizes everything in a hierarchy. From the top down:</p>
+<table>
+  <thead><tr><th>Term</th><th>What it is</th></tr></thead>
+  <tbody>
+    <tr><td>Tenant (Microsoft Entra ID)</td><td>The identity directory for an organization or account. It holds users, applications, and service principals, and it issues sign-in tokens.</td></tr>
+    <tr><td>Subscription</td><td>The billing and access boundary. Resources belong to a subscription, and the subscription's usage is billed together.</td></tr>
+    <tr><td>Resource group</td><td>A named container inside a subscription that holds related resources. Deleting a resource group deletes every resource inside it.</td></tr>
+    <tr><td>Resource</td><td>One managed item, such as a storage account or a key vault.</td></tr>
+    <tr><td>Region</td><td>The geographic location of a resource group or resource.</td></tr>
+  </tbody>
+</table>
+
+<figure>
+<svg viewBox="0 0 720 330" role="img" aria-label="Hierarchy diagram. A tenant contains a subscription. The subscription contains a resource group in region eastus. The resource group contains a storage account and a key vault. The storage account offers Blob Storage and Queue Storage endpoints.">
+  <rect x="10" y="10" width="700" height="310" rx="8" fill="none" stroke="var(--svg-stroke)" stroke-width="2"/>
+  <text x="24" y="34" fill="var(--svg-text)" font-size="15" font-weight="bold">Tenant (Microsoft Entra ID directory)</text>
+  <rect x="30" y="48" width="660" height="256" rx="8" fill="var(--svg-fill)" stroke="var(--svg-stroke)" stroke-width="2"/>
+  <text x="44" y="72" fill="var(--svg-text)" font-size="15" font-weight="bold">Subscription (billing boundary)</text>
+  <rect x="50" y="86" width="620" height="202" rx="8" fill="none" stroke="var(--svg-stroke)" stroke-width="2" stroke-dasharray="6 4"/>
+  <text x="64" y="110" fill="var(--svg-text)" font-size="15" font-weight="bold">Resource group (region: eastus)</text>
+  <rect x="70" y="124" width="280" height="146" rx="6" fill="var(--svg-fill)" stroke="var(--svg-stroke)" stroke-width="2"/>
+  <text x="84" y="148" fill="var(--svg-text)" font-size="14" font-weight="bold">Resource: storage account</text>
+  <rect x="86" y="160" width="248" height="44" rx="4" fill="none" stroke="var(--svg-stroke)"/>
+  <text x="96" y="178" fill="var(--svg-text)" font-size="13">Blob Storage</text>
+  <text x="96" y="196" fill="var(--svg-text)" font-size="12">&lt;account&gt;.blob.core.windows.net</text>
+  <rect x="86" y="212" width="248" height="44" rx="4" fill="none" stroke="var(--svg-stroke)"/>
+  <text x="96" y="230" fill="var(--svg-text)" font-size="13">Queue Storage</text>
+  <text x="96" y="248" fill="var(--svg-text)" font-size="12">&lt;account&gt;.queue.core.windows.net</text>
+  <rect x="370" y="124" width="280" height="146" rx="6" fill="var(--svg-fill)" stroke="var(--svg-stroke)" stroke-width="2"/>
+  <text x="384" y="148" fill="var(--svg-text)" font-size="14" font-weight="bold">Resource: key vault</text>
+  <rect x="386" y="160" width="248" height="44" rx="4" fill="none" stroke="var(--svg-stroke)"/>
+  <text x="396" y="178" fill="var(--svg-text)" font-size="13">Key Vault Secrets</text>
+  <text x="396" y="196" fill="var(--svg-text)" font-size="12">&lt;vault&gt;.vault.azure.net</text>
+</svg>
+<figcaption>The Azure hierarchy, drawn with the resources the live-test scripts create. The dashed border marks the resource group, which is the unit the cleanup script deletes.</figcaption>
+</figure>
+
+<h3 id="planes">Management plane and data plane</h3>
+<p>Azure splits its APIs into two planes.</p>
+<ul>
+  <li>The <strong>management plane</strong> creates, lists, updates, and deletes resources. All management-plane requests go to Azure Resource Manager (ARM) at <code>https://management.azure.com</code>. In <code>blood-azure</code>, the <code>azure.resources</code> package talks to this plane.</li>
+  <li>The <strong>data plane</strong> works with the data inside a resource. Each service has its own endpoint. Blob Storage uses <code>https://&lt;account&gt;.blob.core.windows.net</code>, Queue Storage uses <code>https://&lt;account&gt;.queue.core.windows.net</code>, and Key Vault uses <code>https://&lt;vault&gt;.vault.azure.net</code>.</li>
+</ul>
+<p>For example, creating a storage account is a management-plane call to ARM. Uploading a file into that storage account is a data-plane call to the account's blob endpoint.</p>
+
+<h2 id="identity">3. Identity and access</h2>
+<p>Every Azure request must prove who is making it. Microsoft Entra ID (formerly Azure Active Directory) is the service that checks identity and issues tokens.</p>
+
+<h3 id="identity-principals">Users and service principals</h3>
+<p>A <em>user</em> is a person who signs in, for example with <code>az login</code>. A <em>service principal</em> is an identity for a program. A service principal that signs in with a password-like string uses a <em>client secret</em>. The <code>azure.identity</code> package supports both: <code>AzureCliCredential</code> reuses your <code>az login</code> session, and <code>ClientSecretCredential</code> signs in as a service principal with the OAuth2 client credentials flow.</p>
+
+<h3 id="identity-tokens">OAuth2 bearer tokens</h3>
+<p>After sign-in, the caller receives an access token. The caller puts it in each request header:</p>
+<pre><code>Authorization: Bearer &lt;access token&gt;</code></pre>
+<p>"Bearer" means that whoever holds the token can use it. A token works like a temporary key.</p>
+<div class="callout secret"><p><span class="label">&#128274; Secret warning.</span> Treat access tokens, client secrets, and <code>Authorization</code> headers as passwords. Never paste them into issues, chat, or commits. <code>blood-azure</code> does not write tokens into its errors, and the live scripts pass their output through a <code>redact_secrets</code> filter before saving it.</p></div>
+
+<h3 id="identity-scopes">Token scopes and audiences</h3>
+<p>A token is issued for one audience, meaning one service. The caller asks for an audience with a <em>scope</em>. The SDK uses three scopes:</p>
+<table>
+  <thead><tr><th>Package</th><th>Scope</th></tr></thead>
+  <tbody>
+    <tr><td><code>azure.resources</code> (ARM)</td><td><code>https://management.azure.com/.default</code></td></tr>
+    <tr><td><code>azure.storage.blob</code> and <code>azure.storage.queue</code></td><td><code>https://storage.azure.com/.default</code></td></tr>
+    <tr><td><code>azure.keyvault.secrets</code></td><td><code>https://vault.azure.net/.default</code></td></tr>
+  </tbody>
+</table>
+<p>A service checks that the token's audience matches itself. A token issued for <code>https://storage.azure.com</code> fails at ARM or Key Vault, usually with HTTP 401. The token cache in <code>azure.identity</code> stores tokens per scope, so each service gets its own token.</p>
+
+<h3 id="identity-expiry">Token expiry</h3>
+<p>Access tokens expire, often after about an hour. The SDK's <code>TokenCache</code> refreshes a token when it is within a safety window of expiry. The default window is 300 seconds (5 minutes), so a token is never sent just before it expires.</p>
+
+<h3 id="identity-rbac">Azure RBAC role assignments</h3>
+<p>A valid token proves who you are. Azure role-based access control (RBAC) decides what you may do. A role assignment links an identity, a role, and a scope (a subscription, resource group, or resource). The provisioning script assigns three data-plane roles to the signed-in user, scoped to the test resource group:</p>
+<ul>
+  <li><code>Storage Blob Data Contributor</code></li>
+  <li><code>Storage Queue Data Contributor</code></li>
+  <li><code>Key Vault Secrets Officer</code></li>
+</ul>
+<p>Role assignments can take time to reach every Azure server. The live runbook says to wait 60 to 120 seconds after provisioning. Until then, data-plane calls can fail with HTTP 403 even though the assignment exists.</p>
+
+<h2 id="services">4. The four services blood-azure covers</h2>
+<p>The SDK covers 24 operations across four service packages. Each package is generated from a compact description (an IR file under <code>specs/ir/</code>) extracted from Microsoft's <a href="https://github.com/Azure/azure-rest-api-specs">azure-rest-api-specs</a> repository.</p>
+
+<h3 id="svc-resources">4.1 Resource groups (ARM), <code>azure.resources</code></h3>
+<p>A resource group is a folder for Azure resources. Use it to keep one project's resources together and to delete them all at once. API version <code>2025-04-01</code>, 6 operations:</p>
+<table>
+  <thead><tr><th>Microsoft operation</th><th>Blood function</th><th>HTTP</th><th>What it does</th></tr></thead>
+  <tbody>
+    <tr><td><code>ResourceGroups_List</code></td><td><code>list_resource_groups</code> (plus <code>_next</code> and <code>_all</code> for paging)</td><td>GET</td><td>Lists resource groups in a subscription.</td></tr>
+    <tr><td><code>ResourceGroups_Get</code></td><td><code>get_resource_group</code></td><td>GET</td><td>Gets one resource group.</td></tr>
+    <tr><td><code>ResourceGroups_CreateOrUpdate</code></td><td><code>create_or_update_resource_group</code></td><td>PUT</td><td>Creates a resource group or updates its tags.</td></tr>
+    <tr><td><code>ResourceGroups_Delete</code></td><td><code>delete_resource_group</code></td><td>DELETE</td><td>Deletes a resource group and polls the long-running operation until it finishes.</td></tr>
+    <tr><td><code>ResourceGroups_CheckExistence</code></td><td><code>check_resource_group_existence</code></td><td>HEAD</td><td>Returns <code>true</code> on 204 and <code>false</code> on 404.</td></tr>
+    <tr><td><code>Resources_ListByResourceGroup</code></td><td><code>list_resources_by_resource_group</code> (plus <code>_next</code> and <code>_all</code>)</td><td>GET</td><td>Lists the resources inside one resource group.</td></tr>
+  </tbody>
+</table>
+
+<h3 id="svc-blob">4.2 Blob Storage, <code>azure.storage.blob</code></h3>
+<p>Blob Storage stores files of any size and type, called blobs. Blobs live in containers inside a storage account. A typical use is storing user uploads, backups, or log files. The SDK uploads and downloads whole block blobs as raw bytes, including bytes that are not valid text. API version <code>2024-08-04</code>, sent in the <code>x-ms-version</code> header, 7 operations:</p>
+<table>
+  <thead><tr><th>Microsoft operation</th><th>Blood function</th><th>HTTP</th><th>What it does</th></tr></thead>
+  <tbody>
+    <tr><td><code>Container_Create</code></td><td><code>create_container</code></td><td>PUT</td><td>Creates a container.</td></tr>
+    <tr><td><code>Container_Delete</code></td><td><code>delete_container</code></td><td>DELETE</td><td>Deletes a container.</td></tr>
+    <tr><td><code>Service_ListContainersSegment</code></td><td><code>list_containers</code> (plus <code>list_containers_all</code>)</td><td>GET</td><td>Lists containers in the account, one page at a time.</td></tr>
+    <tr><td><code>BlockBlob_Upload</code></td><td><code>upload_blob</code></td><td>PUT</td><td>Uploads a block blob.</td></tr>
+    <tr><td><code>Blob_Download</code></td><td><code>download_blob</code></td><td>GET</td><td>Downloads a blob's bytes.</td></tr>
+    <tr><td><code>Blob_Delete</code></td><td><code>delete_blob</code></td><td>DELETE</td><td>Deletes a blob.</td></tr>
+    <tr><td><code>Container_ListBlobFlatSegment</code></td><td><code>list_blobs</code> (plus <code>list_blobs_all</code>)</td><td>GET</td><td>Lists blobs in a container, one page at a time.</td></tr>
+  </tbody>
+</table>
+
+<h3 id="svc-queue">4.3 Queue Storage, <code>azure.storage.queue</code></h3>
+<p>A queue holds small messages (up to 64 KB for recent API versions) that one program writes and another reads later. A typical use is handing jobs from a web server to background workers. The message lifecycle works like this:</p>
+<ol>
+  <li><strong>Enqueue</strong> adds a message to the back of the queue.</li>
+  <li><strong>Peek</strong> reads messages from the front and leaves them in place.</li>
+  <li><strong>Dequeue</strong> reads messages and hides them for a visibility timeout, so another worker does not pick up the same message.</li>
+  <li>The dequeue response includes a <strong>pop receipt</strong>. The worker deletes the message with its message ID and pop receipt once the job is done. If the worker fails, the message becomes visible again after the timeout.</li>
+</ol>
+<p>API version <code>2018-03-28</code>, sent in the <code>x-ms-version</code> header, 7 operations:</p>
+<table>
+  <thead><tr><th>Microsoft operation</th><th>Blood function</th><th>HTTP</th><th>What it does</th></tr></thead>
+  <tbody>
+    <tr><td><code>Queue_Create</code></td><td><code>create_queue</code></td><td>PUT</td><td>Creates a queue.</td></tr>
+    <tr><td><code>Queue_Delete</code></td><td><code>delete_queue</code></td><td>DELETE</td><td>Deletes a queue.</td></tr>
+    <tr><td><code>Service_ListQueuesSegment</code></td><td><code>list_queues</code> (plus <code>list_queues_all</code>)</td><td>GET</td><td>Lists queues in the account.</td></tr>
+    <tr><td><code>Messages_Enqueue</code></td><td><code>enqueue_message</code></td><td>POST</td><td>Adds a message, sent as XML.</td></tr>
+    <tr><td><code>Messages_Dequeue</code></td><td><code>dequeue_messages</code></td><td>GET</td><td>Gets messages and hides them for the visibility timeout.</td></tr>
+    <tr><td><code>Messages_Peek</code></td><td><code>peek_messages</code></td><td>GET</td><td>Reads messages without hiding them (<code>peekonly=true</code>).</td></tr>
+    <tr><td><code>MessageId_Delete</code></td><td><code>delete_message</code></td><td>DELETE</td><td>Deletes a message using its pop receipt.</td></tr>
+  </tbody>
+</table>
+
+<h3 id="svc-keyvault">4.4 Key Vault Secrets, <code>azure.keyvault.secrets</code></h3>
+<p>Azure Key Vault stores secrets such as database passwords and API keys, so programs can fetch them at run time and keep them out of source code. A typical use is loading a database password when an application starts. API version <code>7.5</code>, 4 operations:</p>
+<table>
+  <thead><tr><th>Microsoft operation</th><th>Blood function</th><th>HTTP</th><th>What it does</th></tr></thead>
+  <tbody>
+    <tr><td><code>SetSecret</code></td><td><code>set_secret</code></td><td>PUT</td><td>Creates a secret or adds a new version.</td></tr>
+    <tr><td><code>GetSecret</code></td><td><code>get_secret</code></td><td>GET</td><td>Gets the latest version, or a named version.</td></tr>
+    <tr><td><code>GetSecrets</code></td><td><code>get_secrets</code> (plus <code>_next</code> and <code>_all</code>)</td><td>GET</td><td>Lists secret properties. The list does not include secret values.</td></tr>
+    <tr><td><code>DeleteSecret</code></td><td><code>delete_secret</code></td><td>DELETE</td><td>Deletes a secret.</td></tr>
+  </tbody>
+</table>
+<p>Deleted key vaults are kept in a soft-deleted state for a retention period. The provisioning script sets 7 days. Section 9 explains how to purge one.</p>
+
+<h2 id="rest">5. How a REST call to Azure works</h2>
+<p>Azure APIs are REST APIs: each operation is an HTTP request, and each result is an HTTP response. A request has these parts:</p>
+<ul>
+  <li><strong>HTTP method.</strong> GET reads, PUT creates or replaces, POST adds, DELETE removes, and HEAD checks existence without returning a body.</li>
+  <li><strong>URL.</strong> The endpoint plus the path of the resource.</li>
+  <li><strong>API version.</strong> ARM and Key Vault take it as the <code>api-version</code> query parameter. Blob and Queue Storage take it as the <code>x-ms-version</code> header.</li>
+  <li><strong><code>Authorization: Bearer</code> header.</strong> The access token for that service's scope.</li>
+  <li><strong>Body.</strong> ARM and Key Vault use JSON. Queue Storage uses XML for messages. Blob uploads send raw bytes.</li>
+</ul>
+
+<h3 id="rest-example">An annotated request and response</h3>
+<p>This exchange comes from the test <code>ResourceGroups_List wire request and response decoding (minimal params)</code> in <code>conformance/wire_tests.blood</code>. The test checks the exact request the generated client builds and decodes the canned response.</p>
+<p class="pre-label">Request</p>
+<pre><code>GET https://management.azure.com/subscriptions/00000000-0000-0000-0000-000000000000/resourcegroups?api-version=2025-04-01
+Authorization: Bearer test-token-not-real
+Accept: application/json</code></pre>
+<ul>
+  <li><code>GET</code> reads data.</li>
+  <li><code>https://management.azure.com</code> is the ARM management-plane endpoint.</li>
+  <li><code>/subscriptions/0000.../resourcegroups</code> names the collection. The all-zero subscription ID is a placeholder.</li>
+  <li><code>api-version=2025-04-01</code> selects the API version.</li>
+  <li><code>Authorization</code> carries the token for the ARM scope. The value here is a fake test token.</li>
+</ul>
+<p class="pre-label">Response</p>
+<pre><code>HTTP 200
+Content-Type: application/json; charset=utf-8
+x-ms-request-id: 11111111-2222-3333-4444-555555555555
+
+{
+  "value": [
+    {
+      "id": "/subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/my-resource-group",
+      "name": "my-resource-group",
+      "type": "Microsoft.Resources/resourceGroups",
+      "location": "eastus",
+      "tags": { "env": "dev" },
+      "properties": { "provisioningState": "Succeeded" }
+    }
+  ],
+  "nextLink": "https://management.azure.com/subscriptions/00000000-0000-0000-0000-000000000000/resourcegroups?api-version=2025-04-01&amp;%24skiptoken=abc"
+}</code></pre>
+<ul>
+  <li><code>200</code> means success.</li>
+  <li><code>x-ms-request-id</code> identifies this request in Azure's logs. Include it when reporting a problem.</li>
+  <li><code>value</code> holds the resource groups on this page.</li>
+  <li><code>nextLink</code> is the URL of the next page. The SDK follows it only after checking that it points to the same origin.</li>
+</ul>
+
+<h3 id="rest-ids">Request IDs</h3>
+<p>Azure returns <code>x-ms-request-id</code> and often <code>x-ms-correlation-request-id</code>. The SDK copies them into its <code>AzureError</code> as <code>request_id</code> and <code>correlation_id</code>.</p>
+
+<h3 id="rest-errors">Error formats</h3>
+<p>ARM and Key Vault return errors as JSON:</p>
+<pre><code>{
+  "error": {
+    "code": "ResourceGroupNotFound",
+    "message": "Resource group 'missing-rg' could not be found."
+  }
+}</code></pre>
+<p>Storage services return errors as XML, and often repeat the code in the <code>x-ms-error-code</code> header:</p>
+<pre><code>&lt;?xml version="1.0" encoding="utf-8"?&gt;
+&lt;Error&gt;&lt;Code&gt;QueueNotFound&lt;/Code&gt;&lt;Message&gt;The specified queue does not exist.&lt;/Message&gt;&lt;/Error&gt;</code></pre>
+<p>The SDK decodes both formats into one <code>AzureError</code> with a <code>kind</code>, <code>status</code>, <code>code</code>, and <code>message</code>. Status codes map to kinds as follows: 401 and 403 become <code>Auth</code>, 404, 409, 500, 502, and 503 become <code>Service</code>, 429 becomes <code>Throttled</code>, and 504 becomes <code>Timeout</code>.</p>
+
+<h3 id="rest-throttle">Throttling</h3>
+<p>When a client sends too many requests, Azure answers HTTP 429 (Too Many Requests) and may include <code>Retry-After</code> or <code>x-ms-retry-after-ms</code> to say how long to wait. The SDK retries with exponential backoff and jitter, waits as the server asks (capped at <code>max_delay_ms</code>), and stops after a bounded number of attempts. The default policy allows 3 retries, starts at 200 ms, and caps delays at 10,000 ms. It retries 429 on GET and skips the retry on POST, because repeating a POST could add a duplicate queue message.</p>
+
+<h3 id="rest-paging">Pagination</h3>
+<p>A list operation returns one page at a time. ARM and Key Vault put the next page URL in <code>nextLink</code>. Storage list operations return a <code>NextMarker</code> value that the client sends back as the <code>marker</code> query parameter. Functions ending in <code>_all</code> follow pages up to a <code>max_pages</code> limit.</p>
+<p>Before following a <code>nextLink</code>, the SDK checks that its origin (scheme, host, and port) matches the configured endpoint. It rejects links to other hosts, links that downgrade <code>https</code> to <code>http</code>, and links with a different non-default port. Default ports are normalized, so <code>:443</code> on an <code>https</code> URL counts as the same origin. This check keeps the bearer token from being sent to an untrusted host.</p>
+
+<h3 id="rest-lro">Long-running operations</h3>
+<p>Some operations take longer than one request, such as deleting a resource group. ARM accepts the request with HTTP 202 and returns a URL in <code>Azure-AsyncOperation</code>, <code>Operation-Location</code>, or <code>Location</code>. The client polls that URL until the status is <code>Succeeded</code>, <code>Failed</code>, or <code>Canceled</code>. The SDK's poller checks the polling URL's origin the same way it checks <code>nextLink</code>, honors <code>Retry-After</code> between polls, and stops after <code>max_polls</code> with a <code>Timeout</code> error.</p>
+
+<h2 id="design">6. How blood-azure is built</h2>
+<h3 id="design-packages">Package layout</h3>
+<table>
+  <thead><tr><th>Package</th><th>Directory</th><th>Role</th></tr></thead>
+  <tbody>
+    <tr><td><code>azure.core</code></td><td><code>azure/core</code></td><td>Pure Blood request pipeline: requests, retries, pagination, JSON and XML decoding, LRO polling, typed <code>AzureError</code>. Declares <code>caps: []</code>.</td></tr>
+    <tr><td><code>azure.transport</code></td><td><code>azure/transport</code></td><td>C11 shim over libcurl, called through Blood's C FFI. The only package with native code.</td></tr>
+    <tr><td><code>azure.identity</code></td><td><code>azure/identity</code></td><td><code>AzureCliCredential</code>, <code>ClientSecretCredential</code>, <code>StaticCredential</code>, and the per-scope <code>TokenCache</code>.</td></tr>
+    <tr><td><code>azure.resources</code></td><td><code>azure/resources</code></td><td>Generated ARM resource group client.</td></tr>
+    <tr><td><code>azure.storage.blob</code></td><td><code>azure/storage/blob</code></td><td>Generated Blob Storage client.</td></tr>
+    <tr><td><code>azure.storage.queue</code></td><td><code>azure/storage/queue</code></td><td>Generated Queue Storage client.</td></tr>
+    <tr><td><code>azure.keyvault.secrets</code></td><td><code>azure/keyvault/secrets</code></td><td>Generated Key Vault Secrets client.</td></tr>
+  </tbody>
+</table>
+
+<h3 id="design-pipeline">The request pipeline</h3>
+<figure>
+<svg viewBox="0 0 760 400" role="img" aria-label="Pipeline diagram. The generated client builds the URL and body. The azure.core pipeline gets a scoped token from the credential, adds headers, applies retries, and sends the request through the Transport effect. The libcurl transport sends it over TLS to Azure. The response returns to azure.core, which decodes success bodies or maps errors to AzureError.">
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="var(--svg-stroke)"/></marker>
+  </defs>
+  <rect x="20" y="20" width="330" height="60" rx="6" fill="var(--svg-fill)" stroke="var(--svg-stroke)" stroke-width="2"/>
+  <text x="34" y="45" fill="var(--svg-text)" font-size="14" font-weight="bold">1. Generated client (service package)</text>
+  <text x="34" y="66" fill="var(--svg-text)" font-size="12">Encodes path and query, builds URL, serializes body</text>
+  <line x1="185" y1="80" x2="185" y2="108" stroke="var(--svg-stroke)" stroke-width="2" marker-end="url(#arrow)"/>
+  <rect x="20" y="110" width="330" height="80" rx="6" fill="var(--svg-fill)" stroke="var(--svg-stroke)" stroke-width="2"/>
+  <text x="34" y="135" fill="var(--svg-text)" font-size="14" font-weight="bold">2. azure.core pipeline</text>
+  <text x="34" y="156" fill="var(--svg-text)" font-size="12">Gets scoped token from TokenCredential</text>
+  <text x="34" y="176" fill="var(--svg-text)" font-size="12">Adds headers, applies retry policy</text>
+  <rect x="410" y="110" width="330" height="80" rx="6" fill="none" stroke="var(--svg-stroke)" stroke-width="2" stroke-dasharray="6 4"/>
+  <text x="424" y="135" fill="var(--svg-text)" font-size="14" font-weight="bold">Credential (effect layer)</text>
+  <text x="424" y="156" fill="var(--svg-text)" font-size="12">AzureCliCredential, ClientSecretCredential,</text>
+  <text x="424" y="176" fill="var(--svg-text)" font-size="12">StaticCredential, or a test fake</text>
+  <line x1="410" y1="150" x2="354" y2="150" stroke="var(--svg-stroke)" stroke-width="2" marker-end="url(#arrow)"/>
+  <line x1="185" y1="190" x2="185" y2="218" stroke="var(--svg-stroke)" stroke-width="2" marker-end="url(#arrow)"/>
+  <rect x="20" y="220" width="330" height="60" rx="6" fill="var(--svg-fill)" stroke="var(--svg-stroke)" stroke-width="2"/>
+  <text x="34" y="245" fill="var(--svg-text)" font-size="14" font-weight="bold">3. Transport effect</text>
+  <text x="34" y="266" fill="var(--svg-text)" font-size="12">CurlTransport (libcurl C11 shim) or a mock</text>
+  <line x1="350" y1="250" x2="406" y2="250" stroke="var(--svg-stroke)" stroke-width="2" marker-end="url(#arrow)"/>
+  <rect x="410" y="220" width="330" height="60" rx="6" fill="none" stroke="var(--svg-stroke)" stroke-width="2"/>
+  <text x="424" y="245" fill="var(--svg-text)" font-size="14" font-weight="bold">4. Azure over HTTPS</text>
+  <text x="424" y="266" fill="var(--svg-text)" font-size="12">ARM, Blob, Queue, or Key Vault endpoint</text>
+  <line x1="185" y1="280" x2="185" y2="308" stroke="var(--svg-stroke)" stroke-width="2" marker-end="url(#arrow)"/>
+  <rect x="20" y="310" width="330" height="70" rx="6" fill="var(--svg-fill)" stroke="var(--svg-stroke)" stroke-width="2"/>
+  <text x="34" y="335" fill="var(--svg-text)" font-size="14" font-weight="bold">5. Response handling in azure.core</text>
+  <text x="34" y="356" fill="var(--svg-text)" font-size="12">2xx: decode JSON, XML, or bytes</text>
+  <text x="34" y="372" fill="var(--svg-text)" font-size="12">Other: decode JSON or XML error into AzureError</text>
+</svg>
+<figcaption>One request through blood-azure. Dashed borders mark effect layers that the application or a test chooses.</figcaption>
+</figure>
+
+<h3 id="design-effects">Effects and layers</h3>
+<p>Blood lets a function declare the services it needs. A generated operation declares them in its signature:</p>
+<pre><code>pub fn list_resource_groups(req: ListResourceGroupsRequest) -&gt; ResourceGroupListResult
+    needs { azure.core.Transport, azure.core.TokenCredential, azure.core.Endpoint, azure.core.Clock, azure.core.Random, azure.core.RetryConfig }
+    fails { azure.core.AzureError }</code></pre>
+<p>The caller supplies concrete layers with <code>provide { ... }</code>. An application supplies <code>azure.transport.CurlTransport</code> and a real credential. A test supplies an in-memory mock transport and a fixed token, so the test checks the exact request without any network. The same generated code runs in both cases.</p>
+
+<h3 id="design-tls">Why the transport uses libcurl</h3>
+<p>Blood 0.0.24 ships built-in <code>http</code> and <code>tls</code> packages that its documentation marks as unaudited. <code>blood-azure</code> uses libcurl instead, a widely used C library with maintained TLS support. The shim is small C11 code in <code>azure/transport/c/</code>, and the ASan/UBSan suite in section 8 checks it for memory errors.</p>
+
+<h3 id="design-security">Security choices</h3>
+<ul>
+  <li><strong>TLS verification on by default.</strong> <code>TransportConfig</code> defaults to <code>verify_tls: true</code>, which sets certificate verification and hostname verification (<code>CURLOPT_SSL_VERIFYHOST=2</code>). An optional <code>ca_bundle_path</code> adds a trusted certificate, such as a local Azurite certificate, and keeps verification on. The config does expose <code>verify_tls</code>, so leave it at its default.</li>
+  <li><strong>Redirects off.</strong> The shim sets <code>CURLOPT_FOLLOWLOCATION</code> to 0, so a redirect cannot carry the token to another host.</li>
+  <li><strong>Only HTTP and HTTPS.</strong> The transport rejects other protocols, and it rejects CR, LF, or NUL bytes in headers.</li>
+  <li><strong>Bounded responses.</strong> <code>max_response_bytes</code> defaults to 16 MiB (16,777,216 bytes).</li>
+  <li><strong>Origin checks</strong> on <code>nextLink</code> and LRO polling URLs, described in section 5.</li>
+  <li><strong>No token logging.</strong> Errors and logs never include tokens or <code>Authorization</code> headers, and the live scripts redact them from saved evidence.</li>
+</ul>
+
+<h3 id="design-codegen">Deterministic code generation</h3>
+<p>The generator is a Node.js script with no npm dependencies. <code>codegen/extract-all-ir.mjs</code> reads the pinned Microsoft specs and writes compact IR files under <code>specs/ir/</code>. <code>codegen/generate-all.mjs</code> reads those IR files and writes <code>package.blood</code>, <code>types.blood</code>, and <code>operations.blood</code> for each service. Running it twice produces byte-identical files, which the determinism check in section 8 confirms.</p>
+
+<h2 id="handson">7. Hands-on with zero cloud cost</h2>
+<p>Everything in this section runs on your computer. It needs no Azure account and costs nothing.</p>
+
+<h3 id="install">7.1 Install the tools</h3>
+<p>You need Blood 0.0.24, Clang 16 or newer, libcurl development headers, and Node.js 20 or newer (used only for code generation and some test scripts). Python 3 runs the test harnesses, and OpenSSL creates the temporary Azurite certificate.</p>
+<p>Blood 0.0.24 is pinned for this project. The Blood installer script installs the latest release, which may be newer, so install the pinned version from its release archive and check the SHA-256 checksum:</p>
+<pre><code>(
+  set -eu
+  ver=0.0.24
+  platform=$(uname -sm) || exit 1
+  case "$platform" in
+    "Darwin arm64") host=macos-arm64 ;;
+    "Linux x86_64") host=linux-x86_64 ;;
+    "Linux aarch64") host=linux-arm64 ;;
+    *) echo "no prebuilt blood $ver for $platform" &gt;&amp;2; exit 1 ;;
+  esac
+  dir="$HOME/.local/blood"
+  if [ -e "$dir" ] || [ -L "$dir" ]; then echo "$dir already exists" &gt;&amp;2; exit 1; fi
+  mkdir -p "$HOME/.local" || exit 1
+  tmp=$(mktemp -d "$HOME/.local/blood.XXXXXX") || exit 1
+  trap 'rm -rf "$tmp"' EXIT
+  archive="blood-$ver-$host.tar.gz"
+  base="https://github.com/anomalyco/blood/releases/download/v$ver"
+  curl -fsSL "$base/$archive" -o "$tmp/$archive" || exit 1
+  curl -fsSL "$base/SHA256SUMS.txt" -o "$tmp/SHA256SUMS.txt" || exit 1
+  ( cd "$tmp" &amp;&amp; grep "  $archive\$" SHA256SUMS.txt &gt; archive.sha256 &amp;&amp; \
+    if command -v sha256sum &gt;/dev/null; then sha256sum -c archive.sha256; else shasum -a 256 -c archive.sha256; fi ) || exit 1
+  mkdir "$tmp/install" || exit 1
+  tar -xzf "$tmp/$archive" -C "$tmp/install" || exit 1
+  mv "$tmp/install" "$dir" || exit 1
+)
+export PATH="$HOME/.local/blood:$PATH"
+blood --version</code></pre>
+<p><code>blood --version</code> should print <code>blood 0.0.24</code>. If you already have Blood under <code>~/.blood/bin</code>, put that directory on your <code>PATH</code> and check the version.</p>
+<p>On macOS, install Apple's command line tools, which include Clang. macOS ships libcurl and its headers.</p>
+<pre><code>xcode-select --install
+brew install node</code></pre>
+<p>On Debian or Ubuntu:</p>
+<pre><code>sudo apt-get update
+sudo apt-get install -y clang libcurl4-openssl-dev nodejs npm python3 openssl</code></pre>
+<p>Check the versions:</p>
+<pre><code>blood --version
+clang --version
+node --version</code></pre>
+
+<h3 id="clone">7.2 Get the repository</h3>
+<pre><code>git clone https://github.com/nsram/blood-azure.git
+cd blood-azure</code></pre>
+
+<h3 id="basic-gates">7.3 Run the basic checks</h3>
+<pre><code>blood test
+blood check
+blood lint</code></pre>
+<p>Section 8 explains each command and shows its passing output. Then run the other offline gates listed there.</p>
+
+<h3 id="azurite">7.4 Azurite, the local Storage emulator</h3>
+<p>An emulator is a program that imitates a cloud service on your own computer. Azurite is Microsoft's emulator for Azure Storage. It accepts Blob and Queue requests and answers in the same formats as Azure. <code>./scripts/run-azurite-tests.sh</code> installs Azurite 3.38.0 into the gitignored <code>.upstream-cache/azurite</code> folder on its first run, starts it on local HTTPS ports, runs the checks, and stops it.</p>
+<p>Azurite has limits. Its <code>--oauth basic</code> mode skips token signature checks and RBAC checks. It does not emulate ARM, Key Vault, real Microsoft Entra ID sign-in, or RBAC propagation. Those need live Azure.</p>
+
+<h3 id="walkthrough">7.5 Walkthrough: <code>examples/list_resource_groups/main.blood</code></h3>
+<p>This example lists the resource groups in a subscription and prints each name and location. Here is the source, split into parts.</p>
+<p class="pre-label">Part 1: namespace and inputs</p>
+<pre><code>namespace azure.examples.list_resource_groups
+
+pub fn main() -&gt; u8 {
+    provide { std.sys.Host } {
+        let .Some(sub_id) = std.sys.Env.var("AZURE_SUBSCRIPTION_ID") else {
+            std.sys.Stdio.eprintln("error: set AZURE_SUBSCRIPTION_ID (and optional AZURE_ENDPOINT, AZURE_ACCESS_TOKEN)")
+            return 2
+        }
+        let endpoint = std.sys.Env.var("AZURE_ENDPOINT") ?? azure.resources.default_endpoint()
+        let token_opt = std.sys.Env.var("AZURE_ACCESS_TOKEN")
+        let transport_cfg = azure.transport.TransportConfig {}</code></pre>
+<ul>
+  <li><code>provide { std.sys.Host }</code> gives the program access to the environment, standard output, and processes.</li>
+  <li>The program reads <code>AZURE_SUBSCRIPTION_ID</code>. If it is missing, it prints an error and exits with code 2.</li>
+  <li><code>AZURE_ENDPOINT</code> overrides the endpoint. Otherwise the program uses <code>https://management.azure.com</code>.</li>
+  <li><code>AZURE_ACCESS_TOKEN</code> is optional. <code>TransportConfig {}</code> uses the defaults, including TLS verification.</li>
+</ul>
+<p class="pre-label">Part 2: layers and the call</p>
+<pre><code>        let res = try {
+            provide {
+                azure.transport.Native
+                azure.transport.CurlTransport(transport_cfg)
+                azure.core.Clock.Live
+                azure.core.Random.System
+                azure.core.RetryConfig.Default
+                azure.core.Endpoint.Static(endpoint)
+                azure.identity.ProcessRunner.Live
+            } {
+                match token_opt {
+                    .Some(tok) =&gt; provide { azure.core.TokenCredential.Static(tok, 4_000_000_000) } {
+                        azure.resources.list_resource_groups_all(
+                            azure.resources.ListResourceGroupsRequest { subscription_id: sub_id },
+                            10,
+                        )?
+                    }
+                    .None =&gt; provide { azure.identity.AzureCliCredential(azure.identity.AzureCliConfig {}) } {
+                        azure.resources.list_resource_groups_all(
+                            azure.resources.ListResourceGroupsRequest { subscription_id: sub_id },
+                            10,
+                        )?
+                    }
+                }
+            }
+        }</code></pre>
+<ul>
+  <li>The inner <code>provide</code> block picks the libcurl transport, the real clock, system randomness for retry jitter, the default retry policy, and the endpoint.</li>
+  <li>If <code>AZURE_ACCESS_TOKEN</code> is set, the program uses that token as a static credential. Otherwise it uses <code>AzureCliCredential</code>, which runs <code>az account get-access-token</code>.</li>
+  <li><code>list_resource_groups_all</code> follows <code>nextLink</code> pages, up to 10 pages.</li>
+  <li><code>try</code> catches any <code>AzureError</code>, and <code>?</code> passes an error out of the block.</li>
+</ul>
+<p class="pre-label">Part 3: output</p>
+<pre><code>        match res {
+            .Ok(groups) =&gt; {
+                for rg in groups {
+                    let name = rg.name ?? "&lt;unnamed&gt;"
+                    if (try std.sys.Stdio.write_out(std.bytes.of_str("\${name}\t\${rg.location}\n").view_of())).is_err() { return 1 }
+                }
+                0
+            }
+            .Err(e) =&gt; {
+                std.sys.Stdio.eprintln("azure.resources error (\${e.status}): \${e.message}")
+                1
+            }
+        }
+    }
+}</code></pre>
+<ul>
+  <li>On success, the program prints one line per resource group and exits with 0.</li>
+  <li>On failure, it prints the HTTP status and the error message, and exits with 1. It never prints the token.</li>
+</ul>
+<p>You can build the example without contacting Azure:</p>
+<pre><code>blood build examples/list_resource_groups -o /tmp/blood-azure-list-rg</code></pre>
+<p>Running the binary without <code>AZURE_SUBSCRIPTION_ID</code> prints this and exits with code 2:</p>
+<pre><code>error: set AZURE_SUBSCRIPTION_ID (and optional AZURE_ENDPOINT, AZURE_ACCESS_TOKEN)</code></pre>
+<p>Running it with a subscription ID sends requests to Azure, so treat that as a live call.</p>
+<p>The other examples follow the same pattern: <code>examples/blob_upload_download</code> (reads <code>AZURE_STORAGE_ENDPOINT</code>), <code>examples/queue_send_receive</code> (reads <code>AZURE_QUEUE_ENDPOINT</code>), and <code>examples/keyvault_secret</code> (reads <code>AZURE_KEYVAULT_ENDPOINT</code> and prints only whether the returned value matched).</p>
+
+<h2 id="tests">8. Running the tests yourself</h2>
+<p>The repository has nine offline gates and one guarded live test. Run every command from the repository root. The outputs below were copied from fresh runs on a Linux x86-64 computer with Blood 0.0.24, and the times are wall-clock times from those runs. Your times will differ.</p>
+<table>
+  <thead><tr><th>Gate</th><th>Command</th><th>Fresh result</th><th>Time</th><th>Cost</th></tr></thead>
+  <tbody>
+    <tr><td>Tests</td><td><code>blood test</code></td><td>51/51 passed</td><td>2.0 s</td><td>$0</td></tr>
+    <tr><td>Type check</td><td><code>blood check</code></td><td>ok</td><td>under 0.1 s</td><td>$0</td></tr>
+    <tr><td>Lint</td><td><code>blood lint</code></td><td>0 findings</td><td>under 0.1 s</td><td>$0</td></tr>
+    <tr><td>Transport memory safety</td><td><code>./scripts/run-transport-asan.sh</code></td><td>9/9 passed</td><td>1.2 s</td><td>$0</td></tr>
+    <tr><td>Mock vertical slice</td><td><code>./scripts/run-vertical-slice.sh</code></td><td>7/7 passed</td><td>1.0 s</td><td>$0</td></tr>
+    <tr><td>Distilled differential oracle</td><td><code>./scripts/run-differential.sh</code></td><td>24/24 operations, 0 unexplained mismatches</td><td>0.8 s</td><td>$0</td></tr>
+    <tr><td>Azurite HTTPS suite</td><td><code>./scripts/run-azurite-tests.sh</code></td><td>12/12 passed</td><td>5.0 s</td><td>$0</td></tr>
+    <tr><td>Live-script dry runs</td><td><code>./scripts/test-live-scripts-dryrun.sh</code></td><td>12/12 passed</td><td>0.3 s</td><td>$0</td></tr>
+    <tr><td>Codegen determinism</td><td><code>node codegen/generate-all.mjs</code> then <code>git diff --exit-code</code></td><td>no diff</td><td>under 0.1 s</td><td>$0</td></tr>
+    <tr><td>Live smoke (guarded)</td><td><code>./scripts/live-smoke.sh</code></td><td>not run yet (Phase 5 pending)</td><td>not measured</td><td>uses Azure credit</td></tr>
+  </tbody>
+</table>
+<p>The Microsoft REST fixtures and the edge/security matrix are Blood tests, so <code>blood test</code> runs them. They get their own explanations below.</p>
+
+<h3 id="t-test">8.1 <code>blood test</code></h3>
+<p><strong>What it proves.</strong> It compiles and runs every <code>test</code> block in the workspace. Most tests replace the transport with an in-memory mock that checks the exact method, URL, and headers the generated client sends, then returns a canned response. That checks request serialization and response decoding without a network.</p>
+<p><strong>What the 51 tests cover.</strong></p>
+<table>
+  <thead><tr><th>Area</th><th>File</th><th>Tests</th><th>Covers</th></tr></thead>
+  <tbody>
+    <tr><td><code>azure.core</code></td><td><code>azure/core/core_tests.blood</code></td><td>13</td><td>URL and path encoding, header lookup, <code>Retry-After</code> parsing, backoff, retry rules, <code>nextLink</code> origin checks, XML escaping, Storage XML errors, LRO polling.</td></tr>
+    <tr><td><code>azure.identity</code></td><td><code>azure/identity/identity_tests.blood</code></td><td>4</td><td>Per-scope token cache, expiry and the 300 second skew, <code>ClientSecretCredential</code> with secret redaction, <code>AzureCliCredential</code> parsing.</td></tr>
+    <tr><td><code>azure.transport</code></td><td><code>azure/transport/transport_tests.blood</code></td><td>3</td><td>Binary header round trip, rejection of <code>file</code> URLs and CRLF header injection, rejection of NUL bytes in <code>ca_bundle_path</code>.</td></tr>
+    <tr><td>ARM wire tests</td><td><code>conformance/wire_tests.blood</code></td><td>7</td><td>Resource group list and get requests, 404, 401, and 429 decoding, malformed JSON, credential failure before any request.</td></tr>
+    <tr><td>ARM Phase 2 operations</td><td><code>conformance/resources_p2_tests.blood</code></td><td>4</td><td>Create or update, existence check, delete with LRO polling, resource listing with <code>nextLink</code>.</td></tr>
+    <tr><td>Blob</td><td><code>conformance/storage_blob_tests.blood</code></td><td>3</td><td>Container create and delete, binary upload and download with NUL bytes, <code>NextMarker</code> pagination and XML errors.</td></tr>
+    <tr><td>Queue</td><td><code>conformance/storage_queue_tests.blood</code></td><td>2</td><td>XML escaping on enqueue, dequeue, peek, pop receipt delete, <code>QueueNotFound</code> decoding.</td></tr>
+    <tr><td>Key Vault</td><td><code>conformance/keyvault_secrets_tests.blood</code></td><td>2</td><td>Set, get (latest and versioned), delete, <code>nextLink</code> pagination, <code>SecretNotFound</code>.</td></tr>
+    <tr><td>Microsoft fixtures</td><td><code>conformance/microsoft_fixtures_tests.blood</code></td><td>4</td><td>Official Microsoft examples (see 8.7).</td></tr>
+    <tr><td>Edge and security matrix</td><td><code>conformance/edge_security_tests.blood</code></td><td>7</td><td>See 8.9.</td></tr>
+    <tr><td>Live runner guards</td><td><code>conformance/live/runner/main.blood</code></td><td>2</td><td>The live runner requires <code>BLOOD_AZURE_LIVE_TESTS</code> to be exactly <code>1</code> and a safe resource group prefix.</td></tr>
+  </tbody>
+</table>
+<p><strong>Prerequisites.</strong> Blood 0.0.24 and Clang.</p>
+<p><strong>Command.</strong></p>
+<pre><code>blood test</code></pre>
+<p><strong>Passing output.</strong> Blood can reuse cached results for unchanged tests, so add <code>BLOOD_NO_VERDICT_CACHE=1</code> to execute every test:</p>
+<pre><code>ok listed=0 picked=51 executed=51 passed=51 failed=0 skipped=0 refused=0</code></pre>
+<p>To list the tests by name, run <code>blood test --list</code>. To run one group, pass part of a name, for example <code>blood test -k "Edge matrix"</code>.</p>
+<p><strong>What a failure usually means.</strong> A failed assertion names the test, the file, and the line, and shows the two values that differed. A compile error points to a syntax or type problem in the named file.</p>
+<p><strong>Cost.</strong> $0.</p>
+
+<h3 id="t-check">8.2 <code>blood check</code></h3>
+<p><strong>What it proves.</strong> Every package in <code>workspace.blood</code> parses and type checks, including the examples and test runners. <strong>Prerequisites.</strong> Blood 0.0.24.</p>
+<pre><code>blood check</code></pre>
+<pre><code>ok: check</code></pre>
+<p><strong>What a failure usually means.</strong> A type error or a missing dependency. The message names the file and line. <strong>Cost.</strong> $0.</p>
+
+<h3 id="t-lint">8.3 <code>blood lint</code></h3>
+<p><strong>What it proves.</strong> The code follows the lint rules configured in <code>blood-lint.json</code>. <strong>Prerequisites.</strong> Blood 0.0.24.</p>
+<pre><code>blood lint</code></pre>
+<pre><code>ok: 0 lint findings</code></pre>
+<p><strong>What a failure usually means.</strong> A lint finding lists the rule and location. <strong>Cost.</strong> $0.</p>
+
+<h3 id="t-asan">8.4 Transport ASan/UBSan suite</h3>
+<p><strong>What it proves.</strong> The C11 libcurl shim has no memory errors or undefined behavior. The script compiles <code>blood_azure_curl.c</code> and its C test with AddressSanitizer and UndefinedBehaviorSanitizer and <code>-Wall -Wextra -Werror</code>, then runs 9 checks against a local HTTP server on <code>127.0.0.1</code>. The checks include header echo, binary bodies, oversized responses, timeouts, redirects that must not be followed, and CA bundle path handling.</p>
+<p><strong>Prerequisites.</strong> Clang, libcurl development headers, Python 3.</p>
+<pre><code>./scripts/run-transport-asan.sh</code></pre>
+<pre><code>test_transport_asan: ALL 9 CHECKS PASSED</code></pre>
+<p><strong>What a failure usually means.</strong> A compiler warning treated as an error, a missing <code>curl/curl.h</code> header, or a sanitizer report that names the C line of a memory bug. <strong>Cost.</strong> $0.</p>
+
+<h3 id="t-vertical">8.5 Mock vertical slice</h3>
+<p><strong>What it proves.</strong> The whole stack works together over real HTTP on your computer: <code>ClientSecretCredential</code> fetches a token from a local mock token endpoint, and the generated ARM client runs through retries, pagination, error decoding, and the libcurl transport. The 7 checks are a successful get, two-page <code>nextLink</code> pagination, a 429 that succeeds on retry, a 404, a 401, rejection of a <code>nextLink</code> pointing at another host, and rejection of a response larger than the configured limit. The harness then checks the mock server's counters: one token fetch across 9 ARM requests, which shows token caching.</p>
+<p><strong>Prerequisites.</strong> Blood 0.0.24, Clang, libcurl headers, Python 3.</p>
+<pre><code>./scripts/run-vertical-slice.sh</code></pre>
+<pre><code>ok: built azure.examples.vertical_slice.main -&gt; /tmp/blood-azure-vertical-slice
+vertical_slice: ALL 7 E2E CHECKS PASSED
+mock_server stats: {"token_hits": 1, "arm_hits": 9, "retry_429_hits": 1}
+vertical_slice harness: STATS VERIFIED (token cached across all 9 ARM calls)</code></pre>
+<p><strong>What a failure usually means.</strong> A build error, a mock server that failed to start, or a check whose name appears in a <code>vertical_slice FAILED</code> line. <strong>Cost.</strong> $0.</p>
+
+<h3 id="t-diff">8.6 Distilled differential oracle</h3>
+<p><strong>What an oracle is.</strong> An oracle is an independent reference that says what the correct output should be. Here the oracle is a set of 24 checked-in wire vectors extracted from Distilled PR #4025 (<code>conformance/differential/vectors/distilled-oracle.json</code>). A compiled Blood runner sends all 24 operations, 3 pagination flows, and 4 error formats through the generated clients and records the requests. <code>compare.mjs</code> compares method, path, query, headers, scope, body, decoding, pagination, and error mapping with the vectors.</p>
+<p><strong>What "documented divergence" means.</strong> A difference from Distilled that is written down and explained because Microsoft's specification says otherwise. Examples: Distilled omits <code>ResourceGroups_CheckExistence</code>, and Distilled uses preview API versions where <code>blood-azure</code> pins stable versions (Blob <code>2024-08-04</code>, Queue <code>2018-03-28</code>, Key Vault <code>7.5</code>). An unexplained mismatch would fail the gate.</p>
+<p><strong>Prerequisites.</strong> Blood 0.0.24, Clang, Node.js.</p>
+<pre><code>./scripts/run-differential.sh</code></pre>
+<pre><code>ok: built azure.conformance.differential.main -&gt; /tmp/blood-azure-diff-runner
+Distilled differential oracle (cd951589d8b6):
+  operations verified: 24/24 (exact: 5, documented Microsoft-over-Distilled divergences: 19)
+  pagination verified: 3/3
+  error mapping verified: 4/4
+  unexplained mismatches: 0
+DIFFERENTIAL_ORACLE_OK</code></pre>
+<p><strong>What a failure usually means.</strong> A change to generated code or the pipeline altered a request on the wire. The comparison output names the operation and field. <strong>Cost.</strong> $0.</p>
+
+<h3 id="t-fixtures">8.7 Microsoft REST fixtures</h3>
+<p><strong>What it proves.</strong> The clients decode the example responses that Microsoft publishes in <code>azure-rest-api-specs</code>. The fixtures under <code>conformance/fixtures/microsoft/</code> are copied verbatim from the pinned specs commit. Four tests cover <code>ResourceGroups_CreateOrUpdate</code>, Key Vault set, get, list, and delete, and Storage Blob and Queue XML shapes. One of these fixtures caught a real bug: its <code>nextLink</code> writes the default port as <code>:443</code>, and the origin check used to reject it.</p>
+<p><strong>Prerequisites.</strong> Blood 0.0.24.</p>
+<pre><code>blood test -k "Microsoft fixture"</code></pre>
+<p>These 4 tests are part of the 51 in <code>blood test</code>. <strong>What a failure usually means.</strong> A decoder no longer accepts a shape that Microsoft documents. <strong>Cost.</strong> $0.</p>
+
+<h3 id="t-azurite">8.8 Azurite HTTPS suite</h3>
+<p><strong>What it proves.</strong> The Blob and Queue clients work against Microsoft's Azurite 3.38.0 emulator over HTTPS, through the real libcurl transport, with certificate verification on. The first check confirms that the self-signed Azurite certificate is rejected when it is not trusted. The suite then passes the certificate through <code>ca_bundle_path</code> and checks container and queue operations, <code>NextMarker</code> pagination, a 14 byte binary round trip with NUL and non-UTF-8 bytes, XML special characters in queue messages, pop receipts, and real 404 and 409 XML errors.</p>
+<p><strong>Prerequisites.</strong> Blood 0.0.24, Clang, libcurl headers, Python 3, OpenSSL, and npm. The first run downloads Azurite into <code>.upstream-cache/azurite</code>, which needs internet access and costs nothing.</p>
+<pre><code>./scripts/run-azurite-tests.sh</code></pre>
+<pre><code>ok: built azure.conformance.emulator.main -&gt; /tmp/blood-azure-azurite-runner
+[1/12] TLS verification enforced: untrusted self-signed cert rejected with TlsError
+[2/12] Blob: created 3 containers (c-alpha, c-beta, c-gamma)
+[3/12] Blob: duplicate container returned 409 ContainerAlreadyExists XML error
+[4/12] Blob: list_containers + NextMarker pagination returned all 3 containers
+[5/12] Blob: binary upload + download verified byte-for-byte (14 bytes incl. NUL &amp; non-UTF-8)
+[6/12] Blob: list_blobs_all NextMarker pagination returned all 3 blobs
+[7/12] Blob: delete_blob, delete_container, 404 BlobNotFound &amp; 404 ContainerNotFound verified
+[8/12] Queue: create_queue + list_queues_all NextMarker pagination returned both queues
+[9/12] Queue: enqueue_message with XML special characters succeeded
+[10/12] Queue: peek_messages XML special-char round-trip verified
+[11/12] Queue: dequeue_messages + delete_message (PopReceipt) + empty check verified
+[12/12] Queue: delete_queue + 404 QueueNotFound XML error verified
+AZURITE_INTEGRATION_OK (12/12 checks passed over HTTPS + local CA verification + basic OAuth)</code></pre>
+<p><strong>What a failure usually means.</strong> The last printed <code>[n/12]</code> line shows the last check that passed. A missing <code>npm</code> or no internet on the first run stops the Azurite install. <strong>Cost.</strong> $0.</p>
+
+<h3 id="t-edge">8.9 Edge and security matrix</h3>
+<p><strong>What it proves.</strong> Seven tests in <code>conformance/edge_security_tests.blood</code> cover bad and hostile inputs: malformed JSON and XML, empty 200 and 204 responses, binary data, status mapping for 401, 403, 404, 409, 429, 500, 502, 503, and 504, retry exhaustion, token refresh near expiry, malicious <code>nextLink</code> and LRO URLs, and LRO failure, cancellation, and timeout.</p>
+<pre><code>blood test -k "Edge matrix"</code></pre>
+<p><strong>What a failure usually means.</strong> An error path changed behavior, for example a status code mapped to a different <code>ErrorKind</code>. <strong>Cost.</strong> $0.</p>
+
+<h3 id="t-dryrun">8.10 Live-script dry runs</h3>
+<p><strong>What it proves.</strong> The live scripts refuse unsafe input. The suite checks script syntax, refusal without <code>BLOOD_AZURE_LIVE_TESTS=1</code>, refusal of forbidden SKUs, a mismatched subscription, unsafe resource group names, and multi-region locations. It runs the provision, inventory, and cleanup sequence against a stub <code>az</code> program, and checks that <code>redact_secrets</code> removes tokens and client secrets. It makes no network calls.</p>
+<p><strong>Prerequisites.</strong> Bash, and the stub replaces the Azure CLI, so <code>az</code> is not needed.</p>
+<pre><code>./scripts/test-live-scripts-dryrun.sh</code></pre>
+<pre><code>[PASS 1] bash -n syntax check passed for all scripts/*.sh
+[PASS 2] All 4 live scripts refuse to run when BLOOD_AZURE_LIVE_TESTS is unset or 0
+[PASS 3] live-provision.sh refuses non-allowlisted Storage SKUs (Premium_LRS, Standard_GRS, Standard_ZRS, Premium_ZRS)
+[PASS 4] live-provision.sh refuses non-allowlisted Key Vault SKUs (premium, managed-hsm)
+[PASS 5] live-provision.sh refuses mismatched subscription ID
+[PASS 6] live-provision.sh and live-cleanup.sh refuse unsafe resource group names
+[PASS 7] live-provision.sh enforces single-region policy
+[PASS 8] live-provision.sh --dry-run prints expected commands without mutating state
+[PASS 9] live-provision.sh executed full tagged + RBAC provisioning sequence against stub az
+[PASS 10] live-inventory.sh detects lingering resources and exits non-zero
+[PASS 11] live-cleanup.sh deleted test RG and verified zero lingering resources via live-inventory.sh
+[PASS 12] redact_secrets strips Bearer tokens, JWTs, and client_secret values
+ALL 12 PHASE 4 LIVE-SCRIPT DRY-RUN CHECKS PASSED.</code></pre>
+<p><strong>What a failure usually means.</strong> A guard in the live scripts stopped refusing something it should refuse, or a script has a syntax error. <strong>Cost.</strong> $0.</p>
+
+<h3 id="t-codegen">8.11 Codegen determinism</h3>
+<p><strong>What it proves.</strong> Regenerating the four service packages from the checked-in IR produces exactly the committed files. This shows the generated code was not hand edited and the generator is deterministic.</p>
+<p><strong>Prerequisites.</strong> Node.js.</p>
+<pre><code>node codegen/generate-all.mjs
+git diff --exit-code</code></pre>
+<pre><code>Generated azure/resources/{package,types,operations}.blood (6 ops)
+Generated azure/storage/blob/{package,types,operations}.blood (7 ops)
+Generated azure/storage/queue/{package,types,operations}.blood (7 ops)
+Generated azure/keyvault/secrets/{package,types,operations}.blood (4 ops)</code></pre>
+<p><code>git diff --exit-code</code> prints nothing and exits with 0 when nothing changed. <strong>What a failure usually means.</strong> A generated file was edited by hand, or the generator changed. Run <code>git diff</code> to see the difference. <strong>Cost.</strong> $0.</p>
+
+<h3 id="t-live">8.12 Guarded live smoke test</h3>
+<p><strong>What it proves.</strong> Once run, it will show that the four clients work against real Azure with real Microsoft Entra ID tokens and RBAC. It has not been run yet. Phase 5 is pending.</p>
+<p><strong>Guards.</strong> Both <code>scripts/live-smoke.sh</code> and the compiled runner refuse to run unless <code>BLOOD_AZURE_LIVE_TESTS=1</code>. The script also requires the active subscription to match <code>BLOOD_AZURE_ALLOWED_SUBSCRIPTION_ID</code> and the resource group name to start with <code>rg-blood-azure-test-</code>. Without the opt-in, the script exits with code 1:</p>
+<pre><code>./scripts/live-smoke.sh</code></pre>
+<pre><code>ERROR: Refusing to run live Azure operation: set BLOOD_AZURE_LIVE_TESTS=1 to opt in explicitly.</code></pre>
+<p><strong>Cost.</strong> This is the only test that uses Azure. Section 9 describes the setup, the estimated cost, and cleanup.</p>
+
+<h3 id="t-failures">8.13 Two worked examples of reading a failure</h3>
+<h4>Example 1: a failed assertion in <code>blood test</code></h4>
+<p>To produce this output, one assertion in <code>conformance/wire_tests.blood</code> was changed on purpose from <code>== 1</code> to <code>== 2</code>, the tests were run, and the file was restored.</p>
+<pre><code>azure.conformance.ResourceGroups_List wire request and response decoding (minimal params) (depth 0, Direct) native
+  fail cases=1: blood failure: assert failed in azure.conformance:azure.conformance.ResourceGroups_List wire request and response decoding (minimal params) (conformance/wire_tests.blood:72)
+1 != 2
+
+  rerun: blood test 'azure.conformance.ResourceGroups_List wire request and response decoding (minimal params)' --engine native
+listed=0 picked=51 executed=51 passed=50 failed=1 skipped=0 refused=0</code></pre>
+<p>How to read it:</p>
+<ol>
+  <li>The first line names the failing test.</li>
+  <li>The second line gives the file and line of the failed <code>assert</code>: <code>conformance/wire_tests.blood:72</code>.</li>
+  <li><code>1 != 2</code> shows the values. The left side is the actual value and the right side is the expected value in this assertion. The decoded list had 1 resource group, and the assertion expected 2.</li>
+  <li>The <code>rerun:</code> line gives a command that runs only this test, which makes debugging faster.</li>
+  <li>The summary shows 50 passed and 1 failed, and the exit code is nonzero.</li>
+</ol>
+
+<h4>Example 2: a live script refuses to run</h4>
+<pre><code>$ ./scripts/live-provision.sh
+ERROR: Refusing to run live Azure operation: set BLOOD_AZURE_LIVE_TESTS=1 to opt in explicitly.</code></pre>
+<p>This is the guard working as designed. The script stops before calling <code>az</code> because <code>BLOOD_AZURE_LIVE_TESTS</code> is unset. If you meant to run it, load the env file as described in section 9. Other refusals name their cause, such as a mismatched subscription or an unsafe resource group name.</p>
+
+<h2 id="live">9. Going live safely (optional)</h2>
+<div class="callout warn"><p><span class="label">&#9888; Not yet validated.</span> The live tests have not been run against real Azure. Phase 5 is pending. The scripts and guards have been tested offline against a stub <code>az</code> only. This section is optional, and it can use Azure credit.</p></div>
+<p>The full runbook is <code>conformance/live/README.md</code>, and cost details are in <code>docs/cost-control.md</code>.</p>
+
+<h3 id="live-setup">9.1 Prepare the account</h3>
+<ol>
+  <li>Activate an <a href="https://azure.microsoft.com/free">Azure free account</a> ($200 credit for 30 days). Keep the spending limit on, and do not upgrade to pay-as-you-go.</li>
+  <li>In the Azure portal, create budget alerts at $5 and $10 on the subscription. Alerts notify you. They do not cap spending.</li>
+  <li>Install the <a href="https://learn.microsoft.com/en-us/cli/azure/install-azure-cli">Azure CLI</a>, sign in, and read your subscription ID:</li>
+</ol>
+<pre><code>az login
+az account show --query id -o tsv</code></pre>
+
+<h3 id="live-env">9.2 Create the env file</h3>
+<pre><code>cp conformance/live/env.example conformance/live/.env</code></pre>
+<p>Edit <code>conformance/live/.env</code>:</p>
+<ul>
+  <li>Set <code>BLOOD_AZURE_LIVE_TESTS=1</code>.</li>
+  <li>Set <code>BLOOD_AZURE_ALLOWED_SUBSCRIPTION_ID</code> to the ID printed by <code>az account show</code>. The template holds the placeholder <code>00000000-0000-0000-0000-000000000000</code>.</li>
+  <li>Keep <code>BLOOD_AZURE_TEST_RG</code> starting with <code>rg-blood-azure-test-</code>, for example <code>rg-blood-azure-test-v010</code>.</li>
+  <li>Keep <code>BLOOD_AZURE_LOCATION</code> as one region (default <code>eastus</code>), <code>BLOOD_AZURE_STORAGE_SKU=Standard_LRS</code>, and <code>BLOOD_AZURE_KEYVAULT_SKU=standard</code>.</li>
+</ul>
+<div class="callout secret"><p><span class="label">&#128274; Secret warning.</span> <code>conformance/live/.env</code> is gitignored. Never commit it, and never commit real subscription IDs, client secrets, or tokens.</p></div>
+<p>Load the file into your shell:</p>
+<pre><code>set -a
+source conformance/live/.env
+set +a</code></pre>
+
+<h3 id="live-steps">9.3 Run the guarded scripts in order</h3>
+<p><strong>Step 1: preview.</strong> Prints the <code>az</code> commands and creates nothing.</p>
+<pre><code>./scripts/live-provision.sh --dry-run</code></pre>
+<p><strong>Step 2: provision.</strong> Creates a tagged resource group, a <code>Standard_LRS</code> StorageV2 account (HTTPS only, public blob access off, TLS 1.2 minimum), a <code>standard</code> key vault with RBAC authorization and 7 day soft-delete retention, and the three role assignments from section 3. Every resource gets the tags <code>project=blood-azure</code>, <code>purpose=v0.1.0-live-validation</code>, and an <code>expiry</code> date. Then wait 60 to 120 seconds for RBAC to propagate.</p>
+<pre><code>./scripts/live-provision.sh</code></pre>
+<p>The script prints the storage account and key vault names it chose. Copy them into <code>BLOOD_AZURE_STORAGE_ACCOUNT</code> and <code>BLOOD_AZURE_KEYVAULT_NAME</code>, because the smoke script requires both.</p>
+<p><strong>Step 3: smoke.</strong> Builds <code>conformance/live/runner</code> and runs the live checks: <code>AzureCliCredential</code> across the ARM, Storage, and Key Vault scopes, ARM resource groups with optional LRO, Blob create, upload, download, and 404, Queue messages and 404, Key Vault secrets and 404, and optionally <code>ClientSecretCredential</code>. Output passes through <code>redact_secrets</code> and is saved under <code>conformance/live/evidence/</code>, which is gitignored.</p>
+<pre><code>./scripts/live-smoke.sh</code></pre>
+<p><strong>Step 4: cleanup.</strong> Removes the resource group's role assignments, deletes the test resource group (and the optional LRO resource group), and reports any soft-deleted key vaults. It refuses to delete a resource group whose name does not match the safe prefix.</p>
+<pre><code>./scripts/live-cleanup.sh</code></pre>
+<p><strong>Step 5: inventory.</strong> Lists any remaining <code>rg-blood-azure-test-*</code> resource groups, resources tagged <code>project=blood-azure</code>, soft-deleted <code>kv-bloodaz*</code> vaults, and <code>blood-azure-test-*</code> service principals. It exits with 0 only when none remain.</p>
+<pre><code>./scripts/live-inventory.sh</code></pre>
+
+<h3 id="live-cost">9.4 Expected cost</h3>
+<p><code>docs/cost-control.md</code> estimates under $0.05 of credit per smoke session, with under 100 requests and a lifetime under 1 hour, followed by immediate deletion. These are estimates. No live session has measured them.</p>
+<table>
+  <thead><tr><th>Resource</th><th>Configuration</th><th>Estimated credit</th></tr></thead>
+  <tbody>
+    <tr><td>Resource group</td><td>Single region, tagged</td><td>$0.00</td></tr>
+    <tr><td>Storage account</td><td><code>Standard_LRS</code>, StorageV2, under 1 MB for under 1 hour</td><td>&lt; $0.01</td></tr>
+    <tr><td>Key vault</td><td><code>standard</code>, under 15 secret transactions</td><td>&lt; $0.01</td></tr>
+    <tr><td>Entra ID and ARM calls</td><td>Under 25 management requests</td><td>$0.00</td></tr>
+    <tr><td>Outbound data</td><td>Under 100 KB</td><td>$0.00</td></tr>
+  </tbody>
+</table>
+
+<h3 id="live-purge">9.5 Soft-deleted key vaults and verifying deletion</h3>
+<p>Deleting a key vault moves it to a soft-deleted state until its retention period ends. A soft-deleted vault still holds its name. If cleanup reports one, purge it with the command it prints:</p>
+<pre><code>az keyvault purge --name "&lt;vault-name&gt;" --location "\${BLOOD_AZURE_LOCATION:-eastus}"</code></pre>
+<p>Then run the inventory again and confirm it exits with 0:</p>
+<pre><code>./scripts/live-inventory.sh
+echo $?</code></pre>
+<p>Finally, check in the Azure portal that the spending limit is still on and that no unexpected charges appear.</p>
+
+<h2 id="troubleshooting">10. Troubleshooting and glossary</h2>
+<h3 id="trouble">Common errors</h3>
+<table>
+  <thead><tr><th>Symptom</th><th>Likely cause</th><th>What to do</th></tr></thead>
+  <tbody>
+    <tr><td>HTTP 401, <code>AuthenticationFailed</code> or invalid audience</td><td>The token is missing, expired, or issued for another service's scope.</td><td>Check that the credential requests the scope for the service you call (section 3). Run <code>az login</code> again if the CLI session expired.</td></tr>
+    <tr><td>HTTP 403</td><td>The identity lacks a role on that resource, or a new role assignment has not propagated yet.</td><td>Check the role assignments. After provisioning, wait 60 to 120 seconds and retry.</td></tr>
+    <tr><td>HTTP 404</td><td>The resource, container, blob, queue, or secret does not exist, or the name or endpoint is wrong.</td><td>Check the endpoint and names. The error <code>code</code> names what was missing, such as <code>ResourceGroupNotFound</code> or <code>BlobNotFound</code>.</td></tr>
+    <tr><td>HTTP 409</td><td>A conflict, such as creating a container that already exists (<code>ContainerAlreadyExists</code>).</td><td>Use the existing resource or pick another name. The blob example ignores a 409 from container creation.</td></tr>
+    <tr><td>HTTP 429</td><td>Too many requests.</td><td>The SDK retries within its bounded policy. If it still fails, slow down and retry later.</td></tr>
+    <tr><td>TLS error (<code>TlsError</code>) against Azurite</td><td>Azurite uses a self-signed certificate that the system trust store does not know.</td><td>Pass the Azurite certificate path as <code>ca_bundle_path</code> in <code>TransportConfig</code>. Verification stays on. The Azurite test script does this for you.</td></tr>
+    <tr><td><code>curl/curl.h</code> not found when building</td><td>libcurl development headers are missing on Linux.</td><td>Install <code>libcurl4-openssl-dev</code>.</td></tr>
+    <tr><td>Live script prints <code>Refusing to run live Azure operation</code></td><td><code>BLOOD_AZURE_LIVE_TESTS</code> is not <code>1</code>.</td><td>Load the env file (section 9.2) only when you intend to run live tests.</td></tr>
+  </tbody>
+</table>
+
+<h3 id="glossary">Glossary</h3>
+<dl class="glossary">
+  <dt>ARM (Azure Resource Manager)</dt><dd>The management-plane service at <code>management.azure.com</code> that creates and manages resources.</dd>
+  <dt>Access token</dt><dd>A time-limited string that proves identity to one Azure service.</dd>
+  <dt>Audience</dt><dd>The service a token was issued for.</dd>
+  <dt>Azurite</dt><dd>Microsoft's local emulator for Azure Storage.</dd>
+  <dt>Blob</dt><dd>A file stored in Blob Storage.</dd>
+  <dt>Client secret</dt><dd>A password-like credential for a service principal.</dd>
+  <dt>Effect layer</dt><dd>A Blood implementation of a declared service, such as <code>Transport</code>, chosen with <code>provide</code>.</dd>
+  <dt>Emulator</dt><dd>A program that imitates a cloud service on your own computer.</dd>
+  <dt>IR</dt><dd>The compact intermediate description of a service's operations under <code>specs/ir/</code>.</dd>
+  <dt>LRO (long-running operation)</dt><dd>An operation that returns 202 and finishes later, tracked by polling a status URL.</dd>
+  <dt>Microsoft Entra ID</dt><dd>Microsoft's identity service, which issues tokens.</dd>
+  <dt>nextLink</dt><dd>The URL of the next page in an ARM or Key Vault list response.</dd>
+  <dt>NextMarker</dt><dd>The continuation value in a Storage list response.</dd>
+  <dt>Oracle</dt><dd>An independent reference used to check results, here the Distilled wire vectors.</dd>
+  <dt>Origin</dt><dd>The scheme, host, and port of a URL.</dd>
+  <dt>Pop receipt</dt><dd>A value returned by dequeue that is required to delete that message.</dd>
+  <dt>RBAC</dt><dd>Role-based access control, which grants permissions through role assignments.</dd>
+  <dt>Region</dt><dd>A geographic area with Azure data centers.</dd>
+  <dt>Resource group</dt><dd>A container for related resources in a subscription.</dd>
+  <dt>Scope (token)</dt><dd>The value that requests a token for an audience, such as <code>https://vault.azure.net/.default</code>.</dd>
+  <dt>Scope (RBAC)</dt><dd>The subscription, resource group, or resource a role assignment applies to.</dd>
+  <dt>Service principal</dt><dd>An identity for a program.</dd>
+  <dt>SKU</dt><dd>A pricing and capability tier, such as <code>Standard_LRS</code>.</dd>
+  <dt>Soft delete</dt><dd>Keeping a deleted item recoverable for a retention period.</dd>
+  <dt>Subscription</dt><dd>The billing and access boundary in Azure.</dd>
+  <dt>Tenant</dt><dd>A Microsoft Entra ID directory.</dd>
+  <dt>Visibility timeout</dt><dd>The time a dequeued message stays hidden from other readers.</dd>
+</dl>
+
+<h2 id="reading">11. Further reading</h2>
+<ul>
+  <li><a href="https://blood-lang.org/">Blood programming language</a></li>
+  <li><a href="https://github.com/anomalyco/blood">Blood source repository and releases</a></li>
+  <li><a href="https://azure.microsoft.com/en-us/resources/cloud-computing-dictionary/what-is-azure">What is Azure</a></li>
+  <li><a href="https://azure.microsoft.com/free">Azure free account</a></li>
+  <li><a href="https://learn.microsoft.com/en-us/azure/cost-management-billing/manage/spending-limit">Azure spending limit</a></li>
+  <li><a href="https://learn.microsoft.com/en-us/azure/cost-management-billing/costs/tutorial-acm-create-budgets">Create budgets and alerts</a></li>
+  <li><a href="https://learn.microsoft.com/en-us/azure/azure-resource-manager/management/overview">Azure Resource Manager overview</a></li>
+  <li><a href="https://learn.microsoft.com/en-us/azure/azure-resource-manager/management/manage-resource-groups-portal">Manage resource groups</a></li>
+  <li><a href="https://learn.microsoft.com/en-us/azure/azure-resource-manager/management/async-operations">Asynchronous operations in ARM</a></li>
+  <li><a href="https://learn.microsoft.com/en-us/entra/fundamentals/whatis">What is Microsoft Entra ID</a></li>
+  <li><a href="https://learn.microsoft.com/en-us/entra/identity-platform/v2-oauth2-client-creds-grant-flow">OAuth2 client credentials flow</a></li>
+  <li><a href="https://learn.microsoft.com/en-us/azure/role-based-access-control/overview">Azure RBAC overview</a></li>
+  <li><a href="https://learn.microsoft.com/en-us/azure/storage/common/storage-account-overview">Storage account overview</a></li>
+  <li><a href="https://learn.microsoft.com/en-us/azure/storage/blobs/storage-blobs-introduction">Introduction to Blob Storage</a></li>
+  <li><a href="https://learn.microsoft.com/en-us/azure/storage/queues/storage-queues-introduction">Introduction to Queue Storage</a></li>
+  <li><a href="https://learn.microsoft.com/en-us/azure/key-vault/secrets/about-secrets">About Key Vault secrets</a></li>
+  <li><a href="https://learn.microsoft.com/en-us/azure/key-vault/general/soft-delete-overview">Key Vault soft delete</a></li>
+  <li><a href="https://learn.microsoft.com/en-us/azure/storage/common/storage-use-azurite">Use the Azurite emulator</a></li>
+  <li><a href="https://learn.microsoft.com/en-us/rest/api/resources/resource-groups">Resource Groups REST API</a></li>
+  <li><a href="https://learn.microsoft.com/en-us/rest/api/storageservices/blob-service-rest-api">Blob Service REST API</a></li>
+  <li><a href="https://learn.microsoft.com/en-us/rest/api/storageservices/queue-service-rest-api">Queue Service REST API</a></li>
+  <li><a href="https://learn.microsoft.com/en-us/rest/api/keyvault/secrets/operation-groups">Key Vault Secrets REST API</a></li>
+  <li><a href="https://github.com/Azure/azure-rest-api-specs">Azure REST API specs on GitHub</a></li>
+  <li><a href="https://learn.microsoft.com/en-us/cli/azure/install-azure-cli">Install the Azure CLI</a></li>
+  <li><a href="https://curl.se/libcurl/">libcurl</a></li>
+  <li><a href="https://github.com/guizmaii-opensource/blood-aws">blood-aws</a></li>
+  <li><a href="https://github.com/alchemy-run/distilled/pull/4025">Distilled pull request #4025</a></li>
+</ul>
+<p>Repository documents: <code>README.md</code>, <code>docs/architecture.md</code>, <code>docs/test-results.md</code>, <code>docs/cost-control.md</code>, <code>docs/limitations.md</code>, and <code>conformance/live/README.md</code>.</p>
+<p><span class="badge">Experimental SDK (v0.1.0-pre)</span> <code>blood-azure</code> has been validated offline only. It has not had an independent security review or live Azure validation.</p>
+
+</main>
+</div>
+<a class="totop" href="#top" aria-label="Back to top">&#8593; Top</a>
+</body>
+</html>

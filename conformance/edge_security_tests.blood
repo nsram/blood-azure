@@ -1,0 +1,355 @@
+namespace azure.conformance
+
+priv layer CannedStatusTransport(status: u16, body: str, headers: Vec<azure.core.Header>): azure.core.Transport {
+    fn send(_req: azure.core.HttpRequest) -> azure.core.HttpResponse fails { azure.core.AzureError } {
+        azure.core.HttpResponse {
+            status
+            headers: headers.clone()
+            body: std.bytes.of_str(body)
+        }
+    }
+}
+
+priv layer CannedBytesTransport(status: u16, body: Vec<u8>): azure.core.Transport {
+    fn send(_req: azure.core.HttpRequest) -> azure.core.HttpResponse fails { azure.core.AzureError } {
+        azure.core.HttpResponse {
+            status
+            headers: []
+            body: body.clone()
+        }
+    }
+}
+
+priv struct EdgeCounterState {
+    pub calls: u32 = 0
+}
+
+priv service EdgeCounter {
+    fn inc() -> u32
+    fn count() -> u32
+}
+
+priv layer EdgeCounter.Mem: EdgeCounter {
+    let state: std.sync.Mutex<EdgeCounterState> = std.sync.Mutex.new(EdgeCounterState {})
+    fn inc() -> u32 {
+        state.with { mut s =>
+            s.calls += 1
+            s.calls
+        }
+    }
+    fn count() -> u32 {
+        state.with { mut s => s.calls }
+    }
+}
+
+priv layer AlwaysStatusTransport(status: u16, body: str): azure.core.Transport needs { EdgeCounter } {
+    fn send(_req: azure.core.HttpRequest) -> azure.core.HttpResponse fails { azure.core.AzureError } {
+        let _ = EdgeCounter.inc()
+        azure.core.HttpResponse {
+            status
+            headers: []
+            body: std.bytes.of_str(body)
+        }
+    }
+}
+
+priv layer LroPollTransport(poll_url: str, poll_body: str, poll_status: u16): azure.core.Transport needs { EdgeCounter } {
+    fn send(_req: azure.core.HttpRequest) -> azure.core.HttpResponse fails { azure.core.AzureError } {
+        let n = EdgeCounter.inc()
+        if n == 1 {
+            azure.core.HttpResponse {
+                status: 202
+                headers: [azure.core.Header { name: "Azure-AsyncOperation", value: poll_url.clone() }]
+                body: []
+            }
+        } else {
+            azure.core.HttpResponse {
+                status: poll_status
+                headers: []
+                body: std.bytes.of_str(poll_body)
+            }
+        }
+    }
+}
+
+priv struct MutableClockState {
+    pub now_s: i64 = 1_700_000_000
+}
+
+priv service MutableClockControl {
+    fn set_now(t: i64)
+    fn get_now() -> i64
+}
+
+priv layer MutableClockControl.Mem: MutableClockControl {
+    let state: std.sync.Mutex<MutableClockState> = std.sync.Mutex.new(MutableClockState {})
+    fn set_now(t: i64) { state.with { mut s => s.now_s = t } }
+    fn get_now() -> i64 { state.with { mut s => s.now_s } }
+}
+
+priv layer ControlledClock: azure.core.Clock needs { MutableClockControl } {
+    fn now_unix_s() -> i64 { MutableClockControl.get_now() }
+    fn sleep_ms(_ms: u64) {}
+}
+
+priv layer ExpiringSourceCred: azure.core.TokenCredential needs { EdgeCounter, MutableClockControl } {
+    fn get_token(_scope: str) -> azure.core.AccessToken fails { azure.core.AzureError } {
+        let n = EdgeCounter.inc()
+        let now = MutableClockControl.get_now()
+        azure.core.AccessToken {
+            token: "tok-${n}"
+            expires_on_unix_s: now + 600
+        }
+    }
+}
+
+test "Edge matrix: malformed JSON and malformed XML fail with Serialization error" {
+    provide {
+        CannedStatusTransport(200, "{not valid json", [])
+        azure.core.TokenCredential.Static("dummy-tok", 4_000_000_000)
+        azure.core.Endpoint.Static("https://management.azure.com")
+        azure.core.RetryConfig.None
+        azure.core.Clock.Fixed(1_700_000_000)
+        azure.core.Random.Constant(0)
+    } {
+        let r = try azure.resources.get_resource_group(azure.resources.GetResourceGroupRequest {
+            subscription_id: "sub-1"
+            resource_group_name: "rg-1"
+        })
+        assert r.is_err()
+        if r is .Err(e) {
+            assert e.kind == .Serialization
+        }
+    }
+
+    provide {
+        CannedStatusTransport(200, "not xml at all", [])
+        azure.core.TokenCredential.Static("dummy-tok", 4_000_000_000)
+        azure.core.Endpoint.Static("https://acct.blob.core.windows.net")
+        azure.core.RetryConfig.None
+        azure.core.Clock.Fixed(1_700_000_000)
+        azure.core.Random.Constant(0)
+    } {
+        let r = try azure.storage.blob.list_containers(azure.storage.blob.ListContainersRequest {})
+        assert r.is_err()
+        if r is .Err(e) {
+            assert e.kind == .Serialization
+        }
+    }
+}
+
+test "Edge matrix: empty responses (200/204) and binary NUL/non-UTF-8 data" {
+    provide {
+        CannedStatusTransport(204, "", [])
+        azure.core.TokenCredential.Static("dummy-tok", 4_000_000_000)
+        azure.core.Endpoint.Static("https://management.azure.com")
+        azure.core.RetryConfig.None
+        azure.core.Clock.Fixed(1_700_000_000)
+        azure.core.Random.Constant(0)
+    } {
+        let exists = azure.resources.check_resource_group_existence(azure.resources.CheckResourceGroupExistenceRequest {
+            subscription_id: "sub-1"
+            resource_group_name: "rg-1"
+        })?
+        assert exists
+    }
+
+    let raw_bytes: Vec<u8> = [0, 255, 254, 0, 128, 129, 0]
+    provide {
+        CannedBytesTransport(200, raw_bytes.clone())
+        azure.core.TokenCredential.Static("dummy-tok", 4_000_000_000)
+        azure.core.Endpoint.Static("https://acct.blob.core.windows.net")
+        azure.core.RetryConfig.None
+        azure.core.Clock.Fixed(1_700_000_000)
+        azure.core.Random.Constant(0)
+    } {
+        let dl = azure.storage.blob.download_blob(azure.storage.blob.DownloadBlobRequest {
+            container: "c"
+            blob: "raw.bin"
+        })?
+        assert dl.body == raw_bytes
+    }
+}
+
+test "Edge matrix: HTTP 401, 403, 404, 409, 429, 500, 502, 503, 504 error mapping" {
+    let statuses: Vec<u16> = [401, 403, 404, 409, 429, 500, 502, 503, 504]
+    for st in statuses {
+        let body = r#"{"error":{"code":"ErrCode","message":"status error"}}"#
+        provide {
+            CannedStatusTransport(st, body, [azure.core.Header { name: "Retry-After", value: "3" }])
+            azure.core.TokenCredential.Static("dummy-tok", 4_000_000_000)
+            azure.core.Endpoint.Static("https://management.azure.com")
+            azure.core.RetryConfig.None
+            azure.core.Clock.Fixed(1_700_000_000)
+            azure.core.Random.Constant(0)
+        } {
+            let r = try azure.resources.get_resource_group(azure.resources.GetResourceGroupRequest {
+                subscription_id: "sub-1"
+                resource_group_name: "rg-1"
+            })
+            assert r.is_err()
+            if r is .Err(e) {
+                assert e.status == st
+                if st == 401 || st == 403 {
+                    assert e.kind == .Auth
+                } else if st == 429 {
+                    assert e.kind == .Throttled
+                    assert e.retry_after == .Some("3")
+                } else if st == 504 {
+                    assert e.kind == .Timeout
+                } else {
+                    assert e.kind == .Service
+                }
+            }
+        }
+    }
+}
+
+test "Edge matrix: retry exhaustion returns final 503 error after bounded attempts" {
+    provide {
+        EdgeCounter.Mem
+        AlwaysStatusTransport(503, r#"{"error":{"code":"ServiceUnavailable","message":"busy"}}"#)
+        azure.core.TokenCredential.Static("dummy-tok", 4_000_000_000)
+        azure.core.Endpoint.Static("https://management.azure.com")
+        azure.core.RetryConfig.Custom(azure.core.RetryPolicy {
+            max_retries: 2
+            base_delay_ms: 1
+            max_delay_ms: 5
+        })
+        azure.core.Clock.Fixed(1_700_000_000)
+        azure.core.Random.Constant(0)
+    } {
+        let r = try azure.resources.get_resource_group(azure.resources.GetResourceGroupRequest {
+            subscription_id: "sub-1"
+            resource_group_name: "rg-1"
+        })
+        assert r.is_err()
+        assert EdgeCounter.count() == 3
+        if r is .Err(e) {
+            assert e.status == 503
+            assert e.code == .Some("ServiceUnavailable")
+        }
+    }
+}
+
+test "Edge matrix: token expiry triggers automatic refresh via injectable Clock" {
+    provide {
+        EdgeCounter.Mem
+        MutableClockControl.Mem
+        ControlledClock
+        ExpiringSourceCred
+        azure.identity.CachedCredential(300)
+    } {
+        // t = 1_700_000_000 -> fetch tok-1 (expires at +600)
+        let t1 = azure.core.TokenCredential.get_token("https://management.azure.com/.default")?
+        assert t1.token == "tok-1"
+        assert EdgeCounter.count() == 1
+
+        // t = +100 -> still outside 300s skew, cache hit
+        MutableClockControl.set_now(1_700_000_100)
+        let t2 = azure.core.TokenCredential.get_token("https://management.azure.com/.default")?
+        assert t2.token == "tok-1"
+        assert EdgeCounter.count() == 1
+
+        // t = +350 -> within 300s expiry skew, must refresh to tok-2
+        MutableClockControl.set_now(1_700_000_350)
+        let t3 = azure.core.TokenCredential.get_token("https://management.azure.com/.default")?
+        assert t3.token == "tok-2"
+        assert EdgeCounter.count() == 2
+    }
+}
+
+test "Edge matrix: malicious continuation URLs rejected on nextLink and LRO polling" {
+    let init_url = "https://management.azure.com/subscriptions/sub-1/resourcegroups?api-version=2025-04-01"
+
+    // 1. Untrusted host on nextLink
+    let r1 = try azure.core.validate_next_link(init_url, "https://evil.example.com/steal-token")
+    assert r1.is_err()
+
+    // 2. https -> http downgrade on nextLink
+    let r2 = try azure.core.validate_next_link(init_url, "http://management.azure.com/subscriptions/sub-1/resourcegroups")
+    assert r2.is_err()
+
+    // 3. Non-default port mismatch on nextLink
+    let r3 = try azure.core.validate_next_link(init_url, "https://management.azure.com:8443/subscriptions/sub-1/resourcegroups")
+    assert r3.is_err()
+
+    // 4. Malicious LRO Azure-AsyncOperation host rejected before sending Bearer token
+    let bad_lro_hdrs: Vec<azure.core.Header> = [
+        azure.core.Header { name: "Azure-AsyncOperation", value: "https://attacker.example.com/ops/1" }
+    ]
+    let r4 = try azure.core.extract_lro_poll_url(init_url, bad_lro_hdrs.view_of())
+    assert r4.is_err()
+
+    // 5. Malicious LRO https -> http downgrade rejected
+    let downgrade_lro_hdrs: Vec<azure.core.Header> = [
+        azure.core.Header { name: "Location", value: "http://management.azure.com/ops/1" }
+    ]
+    let r5 = try azure.core.extract_lro_poll_url(init_url, downgrade_lro_hdrs.view_of())
+    assert r5.is_err()
+}
+
+test "Edge matrix: LRO polling Failed, Canceled, and timeout (max_polls exceeded)" {
+    let poll_url = "https://management.azure.com/subscriptions/sub-1/operationresults/op-1?api-version=2025-04-01"
+
+    // 1. LRO Failed
+    provide {
+        EdgeCounter.Mem
+        LroPollTransport(poll_url.clone(), r#"{"status":"Failed","error":{"code":"DeleteFailed","message":"in use"}}"#, 200)
+        azure.core.TokenCredential.Static("dummy-tok", 4_000_000_000)
+        azure.core.Endpoint.Static("https://management.azure.com")
+        azure.core.RetryConfig.None
+        azure.core.Clock.Fixed(1_700_000_000)
+        azure.core.Random.Constant(0)
+    } {
+        let r = try azure.resources.delete_resource_group_with_config(
+            azure.resources.DeleteResourceGroupRequest { subscription_id: "sub-1", resource_group_name: "rg-1" },
+            azure.core.LroPollConfig { max_polls: 3, default_poll_interval_ms: 1 },
+        )
+        assert r.is_err()
+        if r is .Err(e) {
+            assert e.kind == .LongRunningOperation
+            assert e.code == .Some("DeleteFailed")
+        }
+    }
+
+    // 2. LRO Canceled
+    provide {
+        EdgeCounter.Mem
+        LroPollTransport(poll_url.clone(), r#"{"status":"Canceled"}"#, 200)
+        azure.core.TokenCredential.Static("dummy-tok", 4_000_000_000)
+        azure.core.Endpoint.Static("https://management.azure.com")
+        azure.core.RetryConfig.None
+        azure.core.Clock.Fixed(1_700_000_000)
+        azure.core.Random.Constant(0)
+    } {
+        let r = try azure.resources.delete_resource_group_with_config(
+            azure.resources.DeleteResourceGroupRequest { subscription_id: "sub-1", resource_group_name: "rg-1" },
+            azure.core.LroPollConfig { max_polls: 3, default_poll_interval_ms: 1 },
+        )
+        assert r.is_err()
+        if r is .Err(e) {
+            assert e.kind == .LongRunningOperation
+        }
+    }
+
+    // 3. LRO timeout (stays InProgress past max_polls)
+    provide {
+        EdgeCounter.Mem
+        LroPollTransport(poll_url, r#"{"status":"InProgress"}"#, 200)
+        azure.core.TokenCredential.Static("dummy-tok", 4_000_000_000)
+        azure.core.Endpoint.Static("https://management.azure.com")
+        azure.core.RetryConfig.None
+        azure.core.Clock.Fixed(1_700_000_000)
+        azure.core.Random.Constant(0)
+    } {
+        let r = try azure.resources.delete_resource_group_with_config(
+            azure.resources.DeleteResourceGroupRequest { subscription_id: "sub-1", resource_group_name: "rg-1" },
+            azure.core.LroPollConfig { max_polls: 2, default_poll_interval_ms: 1 },
+        )
+        assert r.is_err()
+        if r is .Err(e) {
+            assert e.kind == .Timeout
+        }
+    }
+}

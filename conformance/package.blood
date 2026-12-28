@@ -1,0 +1,14 @@
+/// Offline wire-level conformance tests for all P0 blood-azure services.
+Package {
+    name: "azure.conformance"
+    version: "0.1.0"
+    caps: []
+    deps: [
+        Dep { name: "azure.core", caps: [] }
+        Dep { name: "azure.identity", caps: [] }
+        Dep { name: "azure.resources", caps: [] }
+        Dep { name: "azure.storage.blob", caps: [] }
+        Dep { name: "azure.storage.queue", caps: [] }
+        Dep { name: "azure.keyvault.secrets", caps: [] }
+    ]
+}

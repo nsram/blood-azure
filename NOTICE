@@ -1,0 +1,23 @@
+blood-azure
+Copyright 2026 blood-azure contributors
+
+This product is licensed under the Apache License, Version 2.0.
+
+Upstream references and third-party specifications used during design,
+code generation, and conformance testing (exact pinned commits recorded
+in UPSTREAM.md):
+
+1. guizmaii-opensource/blood-aws (Apache-2.0)
+   Workspace layout and isolated C FFI transport pattern reference.
+
+2. alchemy-run/distilled PR #4025 (Apache-2.0)
+   Azure OpenAPI patch reference and wire-level differential test oracle.
+
+3. Azure/azure-rest-api-specs (MIT)
+   Official Microsoft Azure OpenAPI specifications and REST API examples
+   for Microsoft.Resources, Microsoft.Storage (Blob and Queue), and
+   Microsoft.KeyVault Secrets.
+
+4. libcurl (curl license, MIT/X derivate)
+   System-provided HTTP/TLS transport library linked via C11 FFI in
+   azure/transport/.

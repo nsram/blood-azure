@@ -1,0 +1,12 @@
+/// Runnable example: list Azure Resource Groups using azure.resources.
+Package {
+    name: "azure.examples.list_resource_groups"
+    version: "0.1.0"
+    entry: "azure.examples.list_resource_groups.main"
+    deps: [
+        Dep { name: "azure.core", caps: [] }
+        Dep { name: "azure.identity", caps: [] }
+        Dep { name: "azure.resources", caps: [] }
+        Dep { name: "azure.transport", allow_ffi: true }
+    ]
+}

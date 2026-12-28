@@ -1,0 +1,86 @@
+namespace azure.identity
+
+/// Default safety skew window (5 minutes) before token expiry.
+pub const DEFAULT_REFRESH_SKEW_S: i64 = 300
+
+/// Expiry-aware, scope-aware in-memory token cache.
+/// Never returns an expired token or a token inside the configured skew window.
+pub struct TokenCache {
+    priv entries: Map<str, azure.core.AccessToken>
+}
+
+pub fn new_token_cache() -> TokenCache {
+    TokenCache { entries: Map.new() }
+}
+
+/// Returns a cached token for scope if it is still valid beyond now_unix_s + skew_s.
+pub fn cache_get(
+    cache: TokenCache,
+    scope: str,
+    now_unix_s: i64,
+    skew_s: i64,
+) -> Option<azure.core.AccessToken> {
+    let eff_skew: i64 = if skew_s < 0 { 0 } else { skew_s }
+    let .Some(tok) = cache.entries.lookup(scope) else { return .None }
+    if tok.token.is_empty() {
+        return .None
+    }
+    if tok.expires_on_unix_s <= now_unix_s {
+        return .None
+    }
+    if tok.expires_on_unix_s <= now_unix_s + eff_skew {
+        return .None
+    }
+    .Some(tok)
+}
+
+/// Stores a token for scope in the cache.
+pub fn cache_put(mut cache: TokenCache, scope: str, tok: azure.core.AccessToken) {
+    cache.entries.insert(scope.clone(), tok.clone())
+}
+
+/// Static credential layer for offline tests.
+pub layer StaticCredential(token: str, expires_on_unix_s: i64): azure.core.TokenCredential {
+    fn get_token(_scope: str) -> azure.core.AccessToken {
+        azure.core.AccessToken { token: token.clone(), expires_on_unix_s }
+    }
+}
+
+/// Failing credential layer for offline tests.
+pub layer FailingCredential(message: str): azure.core.TokenCredential {
+    fn get_token(_scope: str) -> azure.core.AccessToken fails { azure.core.AzureError } {
+        fail azure.core.AzureError {
+            kind: .Auth
+            code: .Some("CredentialUnavailable")
+            message: message.clone()
+        }
+    }
+}
+
+/// Wrapping credential layer that caches tokens per scope using azure.core.Clock.
+pub layer CachedCredential(skew_s: i64): azure.core.TokenCredential
+    needs { azure.core.TokenCredential, azure.core.Clock } {
+    let cache: std.sync.Mutex<TokenCache> = std.sync.Mutex.new(new_token_cache())
+
+    fn get_token(scope: str) -> azure.core.AccessToken fails { azure.core.AzureError } {
+        let now = azure.core.Clock.now_unix_s()
+        let hit = cache.with { mut c => cache_get(c, scope, now, skew_s) }
+        if hit is .Some(tok) {
+            return tok
+        }
+        let fresh = azure.core.TokenCredential.get_token(scope)?
+        if fresh.expires_on_unix_s <= now {
+            fail azure.core.AzureError {
+                kind: .Auth
+                code: .Some("ExpiredToken")
+                message: "Underlying credential returned an already-expired token"
+            }
+        }
+        let stored = azure.core.AccessToken {
+            token: fresh.token.clone()
+            expires_on_unix_s: fresh.expires_on_unix_s
+        }
+        cache.with { mut c => cache_put(mut c, scope, stored) }
+        fresh
+    }
+}

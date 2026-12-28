@@ -1,0 +1,12 @@
+/// Runnable example: enqueue, dequeue, and delete a queue message using azure.storage.queue.
+Package {
+    name: "azure.examples.queue_send_receive"
+    version: "0.1.0"
+    entry: "azure.examples.queue_send_receive.main"
+    deps: [
+        Dep { name: "azure.core", caps: [] }
+        Dep { name: "azure.identity", caps: [] }
+        Dep { name: "azure.storage.queue", caps: [] }
+        Dep { name: "azure.transport", allow_ffi: true }
+    ]
+}

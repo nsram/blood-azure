@@ -1,0 +1,107 @@
+namespace azure.core
+
+/// Coarse classification of an Azure SDK failure.
+@derive(Copy, Eq, Show)
+pub enum ErrorKind {
+    Transport
+    Auth
+    Service
+    Serialization
+    Throttled
+    Timeout
+    Config
+    LongRunningOperation
+}
+
+/// Unified Azure error preserving HTTP status, Azure error code, and request identifiers.
+@derive(Eq)
+pub struct AzureError {
+    pub kind: ErrorKind
+    pub status: u16 = 0
+    pub code: Option<str> = .None
+    pub message: str
+    pub target: Option<str> = .None
+    pub request_id: Option<str> = .None
+    pub correlation_id: Option<str> = .None
+    pub retry_after: Option<str> = .None
+}
+
+/// Wire schema for ARM and Key Vault CloudError detail object.
+@derive(std.Json)
+priv struct CloudErrorDetail {
+    @std.Json(omit_empty: true)
+    pub code: Option<str> = .None
+    @std.Json(omit_empty: true)
+    pub message: Option<str> = .None
+    @std.Json(omit_empty: true)
+    pub target: Option<str> = .None
+}
+
+/// Wire schema for ARM and Key Vault CloudError envelope: { "error": { "code", "message", "target" } }.
+@derive(std.Json)
+priv struct CloudErrorEnvelope {
+    @std.Json(omit_empty: true)
+    pub error: Option<CloudErrorDetail> = .None
+}
+
+/// Decodes a non-2xx HTTP response into a typed AzureError, supporting both JSON
+/// (ARM / Key Vault) and XML (Azure Storage) error envelopes plus x-ms-error-code headers.
+pub fn decode_error_response(res: HttpResponse) -> AzureError {
+    let request_id = find_header(res.headers.view_of(), "x-ms-request-id")
+    let correlation_id = find_header(res.headers.view_of(), "x-ms-correlation-request-id")
+    let retry_after = find_header(res.headers.view_of(), "retry-after")
+    let header_error_code = find_header(res.headers.view_of(), "x-ms-error-code")
+
+    let kind: ErrorKind = if res.status == 401 || res.status == 403 {
+        .Auth
+    } else if res.status == 429 {
+        .Throttled
+    } else if res.status == 408 || res.status == 504 {
+        .Timeout
+    } else {
+        .Service
+    }
+
+    let code: Option<str> = header_error_code
+    let message: str = "Azure HTTP error ${res.status}"
+    let target: Option<str> = .None
+
+    if res.body.len() > 0 {
+        let parsed = try std.json.decode_bytes<CloudErrorEnvelope>(res.body.view_of())
+        if parsed is .Ok(env) {
+            if env.error is .Some(detail) {
+                if detail.code is .Some(c) {
+                    code = .Some(c)
+                }
+                if detail.message is .Some(m) {
+                    message = m
+                }
+                target = detail.target
+            }
+        } else {
+            let text_res = try std.text.from_utf8_slice(res.body.view_of())
+            if text_res is .Ok(raw) {
+                let trimmed = xml_strip_bom(raw)
+                if trimmed.contains("<Error>") || trimmed.contains("<Code>") {
+                    if xml_tag_nonempty(trimmed, "Code") is .Some(c) {
+                        code = .Some(c)
+                    }
+                    if xml_tag_nonempty(trimmed, "Message") is .Some(m) {
+                        message = m
+                    }
+                }
+            }
+        }
+    }
+
+    AzureError {
+        kind
+        status: res.status
+        code
+        message
+        target
+        request_id
+        correlation_id
+        retry_after
+    }
+}

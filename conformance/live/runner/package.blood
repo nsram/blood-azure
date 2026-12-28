@@ -1,0 +1,16 @@
+/// Compiled Phase 5 live Azure smoke runner.
+/// Strictly requires BLOOD_AZURE_LIVE_TESTS=1 at runtime and never logs tokens or secrets.
+Package {
+    name: "azure.conformance.live"
+    version: "0.1.0"
+    entry: "azure.conformance.live.main"
+    deps: [
+        Dep { name: "azure.core", caps: [] }
+        Dep { name: "azure.identity", caps: [] }
+        Dep { name: "azure.resources", caps: [] }
+        Dep { name: "azure.storage.blob", caps: [] }
+        Dep { name: "azure.storage.queue", caps: [] }
+        Dep { name: "azure.keyvault.secrets", caps: [] }
+        Dep { name: "azure.transport", allow_ffi: true }
+    ]
+}

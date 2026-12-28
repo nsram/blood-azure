@@ -1,0 +1,14 @@
+/// End-to-end vertical slice binary exercising azure.transport (libcurl C FFI),
+/// azure.identity (ClientSecretCredential + TokenCache), azure.core (retries + nextLink),
+/// and generated azure.resources against a local mock HTTP server.
+Package {
+    name: "azure.examples.vertical_slice"
+    version: "0.1.0"
+    entry: "azure.examples.vertical_slice.main"
+    deps: [
+        Dep { name: "azure.core", caps: [] }
+        Dep { name: "azure.identity", caps: [] }
+        Dep { name: "azure.resources", caps: [] }
+        Dep { name: "azure.transport", allow_ffi: true }
+    ]
+}

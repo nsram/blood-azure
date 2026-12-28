@@ -1,0 +1,58 @@
+namespace azure.transport
+
+test "header binary roundtrip" {
+    let hdrs: Vec<azure.core.Header> = [
+        azure.core.Header { name: "Accept", value: "application/json" },
+        azure.core.Header { name: "X-Empty", value: "" },
+        azure.core.Header { name: "X-Ms-Request-Id", value: "req-123" },
+    ]
+    let encoded = encode_headers(hdrs.view_of())
+    let decoded = decode_headers(encoded.view_of())
+    assert decoded.len() == 3
+    assert decoded[0].name == "Accept"
+    assert decoded[0].value == "application/json"
+    assert decoded[1].name == "X-Empty"
+    assert decoded[1].value == ""
+    assert decoded[2].name == "X-Ms-Request-Id"
+    assert decoded[2].value == "req-123"
+}
+
+test "curl transport rejects file protocol and CRLF header injection" {
+    provide { Native, CurlTransport(TransportConfig {}) } {
+        let r1 = try azure.core.Transport.send(azure.core.HttpRequest {
+            method: .Get
+            url: "file:///etc/hosts"
+        })
+        assert r1.is_err()
+        if r1 is .Err(e) {
+            assert e.kind == .Config
+            assert e.code == .Some("InvalidRequest")
+        }
+
+        let r2 = try azure.core.Transport.send(azure.core.HttpRequest {
+            method: .Get
+            url: "http://127.0.0.1:1/test"
+            headers: [azure.core.Header { name: "X-Bad", value: "a\r\nB: c" }]
+        })
+        assert r2.is_err()
+        if r2 is .Err(e) {
+            assert e.kind == .Config
+            assert e.code == .Some("InvalidRequest")
+        }
+    }
+}
+
+test "curl transport rejects NUL byte in ca_bundle_path" {
+    let bad_ca = std.text.from_utf8([47, 116, 109, 112, 0, 120]) ?? ""
+    provide { Native, CurlTransport(TransportConfig { ca_bundle_path: .Some(bad_ca) }) } {
+        let r = try azure.core.Transport.send(azure.core.HttpRequest {
+            method: .Get
+            url: "https://127.0.0.1:1/test"
+        })
+        assert r.is_err()
+        if r is .Err(e) {
+            assert e.kind == .Config
+            assert e.code == .Some("InvalidRequest")
+        }
+    }
+}

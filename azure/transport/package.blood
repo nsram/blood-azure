@@ -1,0 +1,22 @@
+/// Native C11 libcurl HTTP/HTTPS transport for blood-azure.
+/// Isolated in its own package so azure.core and service clients remain pure Blood (caps: []).
+Package {
+    name: "azure.transport"
+    version: "0.1.0"
+    deps: [
+        Dep { name: "azure.core", caps: [] }
+    ]
+    ffi: Ffi {
+        symbols: ["blood_azure_*"]
+        linux: Link {
+            c_sources: ["c/blood_azure_curl.c"]
+            c_flags: ["-std=c11", "-Wall", "-Wextra", "-O2"]
+            libs: ["curl", "pthread"]
+        }
+        macos: Link {
+            c_sources: ["c/blood_azure_curl.c"]
+            c_flags: ["-std=c11", "-Wall", "-Wextra", "-O2"]
+            libs: ["curl"]
+        }
+    }
+}

@@ -1,0 +1,162 @@
+namespace azure.core
+
+/// HTTP request method.
+@derive(Copy, Eq, Show)
+pub enum HttpMethod {
+    Get
+    Head
+    Post
+    Put
+    Patch
+    Delete
+}
+
+/// A single HTTP header key/value pair.
+@derive(Eq)
+pub struct Header {
+    pub name: str
+    pub value: str
+}
+
+/// A query parameter name/value pair before percent-encoding.
+@derive(Eq)
+pub struct QueryParam {
+    pub name: str
+    pub value: str
+}
+
+/// An outgoing HTTP request ready for a Transport layer.
+@derive(Eq)
+pub struct HttpRequest {
+    pub method: HttpMethod
+    pub url: str
+    pub headers: Vec<Header> = []
+    pub body: Vec<u8> = []
+}
+
+/// An incoming HTTP response produced by a Transport layer.
+@derive(Eq)
+pub struct HttpResponse {
+    pub status: u16
+    pub headers: Vec<Header> = []
+    pub body: Vec<u8> = []
+}
+
+/// Effect interface for executing HTTP requests.
+/// Production layers bind a maintained TLS backend (e.g. libcurl C FFI);
+/// tests provide an in-memory mock layer with zero network access.
+pub service Transport {
+    fn send(req: HttpRequest) -> HttpResponse fails { AzureError }
+}
+
+/// Effect interface for the base endpoint URL of an Azure service.
+pub service Endpoint {
+    fn base_url() -> str
+}
+
+/// Static endpoint layer pointing to a fixed base URL.
+pub layer Endpoint.Static(url: str): Endpoint {
+    fn base_url() -> str { url.clone() }
+}
+
+/// Looks up the first header matching `name` (ASCII case-insensitive).
+pub fn find_header(headers: [Header], name: str) -> Option<str> {
+    for h in headers {
+        if ascii_eq_ignore_case(h.name, name) {
+            return .Some(h.value.clone())
+        }
+    }
+    .None
+}
+
+priv fn ascii_lower(b: u8) -> u8 {
+    if b >= 65 && b <= 90 { b + 32 } else { b }
+}
+
+priv fn ascii_eq_ignore_case(a: str, b: str) -> bool {
+    if a.len() != b.len() { return false }
+    for i in 0..a.len() {
+        if ascii_lower(a.byte(i)) != ascii_lower(b.byte(i)) {
+            return false
+        }
+    }
+    true
+}
+
+priv fn is_unreserved(b: u8) -> bool {
+    (b >= 65 && b <= 90)
+        || (b >= 97 && b <= 122)
+        || (b >= 48 && b <= 57)
+        || b == 45
+        || b == 46
+        || b == 95
+        || b == 126
+}
+
+priv fn hex_digit(n: u8) -> u8 {
+    if n < 10 { 48 + n } else { 65 + (n - 10) }
+}
+
+priv fn push_percent_encoded(mut out: std.bytes.Bytes, s: str, allow_dollar: bool) {
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if is_unreserved(b) || (allow_dollar && b == 36) {
+            out.push_byte(b)
+        } else {
+            out.push_byte(37)
+            out.push_byte(hex_digit(b / 16))
+            out.push_byte(hex_digit(b % 16))
+        }
+    }
+}
+
+/// Percent-encodes a single URI path segment per RFC 3986.
+pub fn encode_path_segment(s: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(s.len())
+    push_percent_encoded(mut out, s, false)
+    out.to_str() ?? ""
+}
+
+/// Percent-encodes a query parameter name (preserving literal '$' for OData keys like $filter/$top).
+pub fn encode_query_name(s: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(s.len())
+    push_percent_encoded(mut out, s, true)
+    out.to_str() ?? ""
+}
+
+/// Percent-encodes a query parameter value per RFC 3986.
+pub fn encode_query_value(s: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(s.len())
+    push_percent_encoded(mut out, s, false)
+    out.to_str() ?? ""
+}
+
+/// Joins a base URL, encoded path, and query parameters into a full request URL.
+pub fn build_url(base_url: str, path: str, query: [QueryParam]) -> str {
+    let out: str = base_url.clone()
+    if out.ends_with("/") && path.starts_with("/") {
+        out = out[0..(out.len() - 1)].clone()
+    }
+    out.push(path)
+    if query.len() > 0 {
+        out.push("?")
+        for i in 0..query.len() {
+            if i > 0 { out.push("&") }
+            out.push(encode_query_name(query[i].name))
+            out.push("=")
+            out.push(encode_query_value(query[i].value))
+        }
+    }
+    out
+}
+
+/// Percent-encodes a multi-segment path (e.g. blob names with '/') while preserving '/' delimiters.
+pub fn encode_path_segments(s: str) -> str {
+    let parts = s.split("/")
+    let out: str = ""
+    for i in 0..parts.len() {
+        if i > 0 { out.push("/") }
+        out.push(encode_path_segment(parts[i]))
+    }
+    out
+}

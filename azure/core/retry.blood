@@ -1,0 +1,128 @@
+namespace azure.core
+
+/// Bounded retry policy for Azure HTTP requests.
+@derive(Copy, Eq)
+pub struct RetryPolicy {
+    pub max_retries: u32 = 3
+    pub base_delay_ms: u64 = 200
+    pub max_delay_ms: u64 = 10_000
+    pub jitter_ratio_pct: u64 = 25
+}
+
+/// Effect service supplying the active RetryPolicy.
+pub service RetryConfig {
+    fn policy() -> RetryPolicy
+}
+
+/// Default bounded retry policy (up to 3 retries, 200ms base, 10s max, 25% jitter).
+pub layer RetryConfig.Default: RetryConfig {
+    fn policy() -> RetryPolicy { RetryPolicy {} }
+}
+
+/// Disables retries (0 retries).
+pub layer RetryConfig.None: RetryConfig {
+    fn policy() -> RetryPolicy {
+        RetryPolicy { max_retries: 0 }
+    }
+}
+
+/// Custom retry policy layer.
+pub layer RetryConfig.Custom(p: RetryPolicy): RetryConfig {
+    fn policy() -> RetryPolicy { p }
+}
+
+/// Returns true for HTTP methods that are safe/idempotent by default.
+pub fn is_method_idempotent(method: HttpMethod) -> bool {
+    match method {
+        .Get | .Head | .Put | .Delete => true
+        .Post | .Patch => false
+    }
+}
+
+/// Returns true for Azure transient HTTP status codes (408, 429, 500, 502, 503, 504).
+pub fn is_retryable_status(status: u16) -> bool {
+    status == 408
+        || status == 429
+        || status == 500
+        || status == 502
+        || status == 503
+        || status == 504
+}
+
+/// Returns true if an AzureError represents a transient failure eligible for retry.
+pub fn is_retryable_error(err: AzureError) -> bool {
+    if err.status > 0 {
+        return is_retryable_status(err.status)
+    }
+    match err.kind {
+        .Timeout | .Throttled => true
+        .Transport => {
+            if err.code is .Some(c) {
+                if c == "ResponseTooLarge" || c == "TlsError" || c == "OutOfMemory" {
+                    return false
+                }
+            }
+            true
+        }
+        .Auth | .Service | .Serialization | .Config | .LongRunningOperation => false
+    }
+}
+
+/// Parses retry delay hints from Azure response headers in priority order:
+/// 1. x-ms-retry-after-ms (milliseconds)
+/// 2. retry-after-ms (milliseconds)
+/// 3. retry-after (integer delta seconds -> milliseconds)
+pub fn parse_retry_after_ms(headers: [Header]) -> Option<u64> {
+    if find_header(headers, "x-ms-retry-after-ms") is .Some(v) {
+        let parsed: Option<u64> = try std.num.parse_u64(v.trim())
+        if parsed is .Some(ms) { return .Some(ms) }
+    }
+    if find_header(headers, "retry-after-ms") is .Some(v) {
+        let parsed: Option<u64> = try std.num.parse_u64(v.trim())
+        if parsed is .Some(ms) { return .Some(ms) }
+    }
+    if find_header(headers, "retry-after") is .Some(v) {
+        let parsed: Option<u64> = try std.num.parse_u64(v.trim())
+        if parsed is .Some(secs) { return .Some(secs * 1000) }
+    }
+    .None
+}
+
+/// Computes the backoff delay in milliseconds for a 0-indexed retry attempt.
+/// Honors server Retry-After hints (capped at max_delay_ms) when present,
+/// otherwise uses exponential backoff with bounded jitter.
+pub fn compute_backoff_ms(
+    policy: RetryPolicy,
+    attempt: u32,
+    rand_val: u64,
+    retry_after_ms: Option<u64>,
+) -> u64 {
+    if retry_after_ms is .Some(server_ms) {
+        return std.num.min(server_ms, policy.max_delay_ms)
+    }
+
+    let delay = policy.base_delay_ms
+    let shift: u32 = if attempt > 20 { 20 } else { attempt }
+    for _i in 0..shift {
+        if delay >= policy.max_delay_ms {
+            delay = policy.max_delay_ms
+            break
+        }
+        if delay > policy.max_delay_ms / 2 {
+            delay = policy.max_delay_ms
+        } else {
+            delay = delay * 2
+        }
+    }
+
+    let capped = std.num.min(delay, policy.max_delay_ms)
+    if policy.jitter_ratio_pct == 0 || capped == 0 {
+        return capped
+    }
+    let jitter_span = (capped * policy.jitter_ratio_pct) / 100
+    if jitter_span == 0 {
+        return capped
+    }
+    let jitter = rand_val % (jitter_span + 1)
+    std.num.min(capped + jitter, policy.max_delay_ms)
+}

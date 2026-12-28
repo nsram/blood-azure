@@ -1,0 +1,21 @@
+Workspace {
+    members: [
+        "azure/core",
+        "azure/transport",
+        "azure/identity",
+        "azure/resources",
+        "azure/storage/blob",
+        "azure/storage/queue",
+        "azure/keyvault/secrets",
+        "conformance",
+        "conformance/differential/runner",
+        "conformance/emulator",
+        "conformance/live/runner",
+        "examples/resource_groups_vertical_slice",
+        "examples/list_resource_groups",
+        "examples/blob_upload_download",
+        "examples/queue_send_receive",
+        "examples/keyvault_secret",
+    ]
+    toolchain: "0.0.24"
+}

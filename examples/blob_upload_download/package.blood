@@ -1,0 +1,12 @@
+/// Runnable example: upload and download a binary blob using azure.storage.blob.
+Package {
+    name: "azure.examples.blob_upload_download"
+    version: "0.1.0"
+    entry: "azure.examples.blob_upload_download.main"
+    deps: [
+        Dep { name: "azure.core", caps: [] }
+        Dep { name: "azure.identity", caps: [] }
+        Dep { name: "azure.storage.blob", caps: [] }
+        Dep { name: "azure.transport", allow_ffi: true }
+    ]
+}

@@ -1,0 +1,227 @@
+namespace azure.core
+
+/// Escapes special XML characters in text or attribute content.
+pub fn xml_escape(s: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(s.len())
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if b == 38 {
+            out.push_str("&amp;")
+        } else if b == 60 {
+            out.push_str("&lt;")
+        } else if b == 62 {
+            out.push_str("&gt;")
+        } else if b == 34 {
+            out.push_str("&quot;")
+        } else if b == 39 {
+            out.push_str("&apos;")
+        } else {
+            out.push_byte(b)
+        }
+    }
+    out.to_str() ?? ""
+}
+
+priv fn push_utf8_codepoint(mut out: std.bytes.Bytes, cp: u64) -> bool {
+    if cp == 0 || cp > 1114111 || (cp >= 55296 && cp <= 57343) {
+        return false
+    }
+    if cp < 128 {
+        out.push_byte(cp.to_u8())
+    } else if cp < 2048 {
+        out.push_byte((192 + (cp / 64)).to_u8())
+        out.push_byte((128 + (cp % 64)).to_u8())
+    } else if cp < 65536 {
+        out.push_byte((224 + (cp / 4096)).to_u8())
+        out.push_byte((128 + ((cp / 64) % 64)).to_u8())
+        out.push_byte((128 + (cp % 64)).to_u8())
+    } else {
+        out.push_byte((240 + (cp / 262144)).to_u8())
+        out.push_byte((128 + ((cp / 4096) % 64)).to_u8())
+        out.push_byte((128 + ((cp / 64) % 64)).to_u8())
+        out.push_byte((128 + (cp % 64)).to_u8())
+    }
+    true
+}
+
+priv fn parse_hex_u64(s: str) -> Option<u64> {
+    if s.is_empty() { return .None }
+    let acc: u64 = 0
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        let d: u64 = if b >= 48 && b <= 57 {
+            (b - 48).to_u64()
+        } else if b >= 65 && b <= 70 {
+            (b - 55).to_u64()
+        } else if b >= 97 && b <= 102 {
+            (b - 87).to_u64()
+        } else {
+            return .None
+        }
+        if acc > 1114111 { return .None }
+        acc = acc * 16 + d
+    }
+    .Some(acc)
+}
+
+/// Unescapes standard XML entities (&amp;, &lt;, &gt;, &quot;, &apos;) and numeric character references.
+pub fn xml_unescape(s: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(s.len())
+    let i: u64 = 0
+    while i < s.len() {
+        if s.byte(i) == 38 {
+            let semi = try s.find_from(";", i + 1)
+            if semi is .Ok(end) && end <= i + 12 {
+                let ent = s[(i + 1)..end].clone()
+                if ent == "amp" {
+                    out.push_byte(38)
+                    i = end + 1
+                    continue
+                } else if ent == "lt" {
+                    out.push_byte(60)
+                    i = end + 1
+                    continue
+                } else if ent == "gt" {
+                    out.push_byte(62)
+                    i = end + 1
+                    continue
+                } else if ent == "quot" {
+                    out.push_byte(34)
+                    i = end + 1
+                    continue
+                } else if ent == "apos" {
+                    out.push_byte(39)
+                    i = end + 1
+                    continue
+                } else if ent.starts_with("#x") || ent.starts_with("#X") {
+                    let hex_str = ent[2..ent.len()].clone()
+                    if parse_hex_u64(hex_str) is .Some(cp) {
+                        if push_utf8_codepoint(mut out, cp) {
+                            i = end + 1
+                            continue
+                        }
+                    }
+                } else if ent.starts_with("#") && ent.len() > 1 {
+                    let dec_str = ent[1..ent.len()].clone()
+                    let parsed: Option<u64> = try std.num.parse_u64(dec_str)
+                    if parsed is .Some(cp) {
+                        if push_utf8_codepoint(mut out, cp) {
+                            i = end + 1
+                            continue
+                        }
+                    }
+                }
+            }
+        }
+        out.push_byte(s.byte(i))
+        i += 1
+    }
+    out.to_str() ?? ""
+}
+
+/// Strips a UTF-8 BOM (if present) and trims leading/trailing whitespace.
+pub fn xml_strip_bom(s: str) -> str {
+    let start: u64 = if s.len() >= 3 && s.byte(0) == 239 && s.byte(1) == 187 && s.byte(2) == 191 {
+        3
+    } else {
+        0
+    }
+    s[start..s.len()].trim()
+}
+
+/// Validates that an XML response body contains an XML root tag before extraction.
+pub fn xml_validate_root(body: [u8], status: u16, headers: [Header]) -> str fails { AzureError } {
+    let raw = try {
+        std.text.from_utf8_slice(body)?
+    } catch {
+        _ => fail AzureError {
+            kind: .Serialization
+            status
+            message: "XML response body is not valid UTF-8"
+            request_id: find_header(headers, "x-ms-request-id")
+        }
+    }
+    let trimmed = xml_strip_bom(raw)
+    if !trimmed.starts_with("<") || !trimmed.ends_with(">") {
+        fail AzureError {
+            kind: .Serialization
+            status
+            message: "Malformed XML response body"
+            request_id: find_header(headers, "x-ms-request-id")
+        }
+    }
+    trimmed
+}
+
+priv fn is_tag_delim(b: u8) -> bool {
+    b == 62 || b == 47 || b == 32 || b == 9 || b == 10 || b == 13
+}
+
+/// Extracts the inner content of the first <tag>...</tag> element starting at from.
+priv fn xml_find_tag_from(xml: str, tag: str, from: u64) -> Option<(str, u64)> {
+    let needle = "<${tag}"
+    let pos: u64 = from
+    while pos < xml.len() {
+        let found = try xml.find_from(needle, pos)
+        let .Ok(start) = found else { return .None }
+        let after_name = start + needle.len()
+        if after_name >= xml.len() {
+            return .None
+        }
+        if !is_tag_delim(xml.byte(after_name)) {
+            pos = after_name
+            continue
+        }
+        let gt_res = try xml.find_from(">", after_name)
+        let .Ok(gt) = gt_res else { return .None }
+        if gt > after_name && xml.byte(gt - 1) == 47 {
+            return .Some(("", gt + 1))
+        }
+        let close_needle = "</${tag}>"
+        let close_res = try xml.find_from(close_needle, gt + 1)
+        let .Ok(close_start) = close_res else { return .None }
+        let inner = xml[(gt + 1)..close_start].clone()
+        return .Some((inner, close_start + close_needle.len()))
+    }
+    .None
+}
+
+/// Strips CDATA wrapper if present and unescapes XML entities.
+priv fn xml_decode_inner_text(inner: str) -> str {
+    let t = inner.trim()
+    if t.starts_with("<![CDATA[") && t.ends_with("]]>") && t.len() >= 12 {
+        return t[9..(t.len() - 3)].clone()
+    }
+    xml_unescape(inner)
+}
+
+/// Extracts the decoded text content of the first matching <tag>...</tag> element.
+pub fn xml_tag_text(xml: str, tag: str) -> Option<str> {
+    if xml_find_tag_from(xml, tag, 0) is .Some(pair) {
+        return .Some(xml_decode_inner_text(pair.0))
+    }
+    .None
+}
+
+/// Extracts the decoded text content of the first matching <tag>...</tag>, returning .None if empty.
+pub fn xml_tag_nonempty(xml: str, tag: str) -> Option<str> {
+    if xml_tag_text(xml, tag) is .Some(v) {
+        if !v.is_empty() {
+            return .Some(v)
+        }
+    }
+    .None
+}
+
+/// Extracts the raw inner XML of all occurrences of <tag>...</tag> in document order.
+pub fn xml_all_blocks(xml: str, tag: str) -> Vec<str> {
+    let blocks: Vec<str> = []
+    let pos: u64 = 0
+    while pos < xml.len() {
+        let found = xml_find_tag_from(xml, tag, pos)
+        let .Some(pair) = found else { break }
+        blocks.push(pair.0)
+        pos = pair.1
+    }
+    blocks
+}

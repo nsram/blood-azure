@@ -1,0 +1,135 @@
+namespace azure.conformance
+
+test "Queue enqueue XML escaping, dequeue, peek, and popreceipt delete" {
+    let ep = "https://acct.queue.core.windows.net"
+
+    // 1. Enqueue with XML special chars
+    let want_body = std.bytes.of_str("<QueueMessage><MessageText>hi &lt;team&gt; &amp; &quot;all&quot;</MessageText></QueueMessage>")
+    let enq_xml = "<?xml version=\"1.0\" encoding=\"utf-8\"?><QueueMessagesList><QueueMessage><MessageId>msg-1</MessageId><PopReceipt>pop+1/=</PopReceipt><InsertionTime>Sat, 26 Dec 2026 00:00:00 GMT</InsertionTime></QueueMessage></QueueMessagesList>"
+    provide {
+        azure.core.Endpoint.Static(ep)
+        azure.core.Clock.Fixed(1_700_000_000)
+        azure.core.Random.Constant(0)
+        azure.core.RetryConfig.None
+        azure.core.TokenCredential.Static("q-tok", 1_900_000_000)
+        FlexMockTransport(
+            .Post,
+            "https://acct.queue.core.windows.net/jobs/messages",
+            .Some("x-ms-version"),
+            .Some("2018-03-28"),
+            .Some(want_body),
+            azure.core.HttpResponse { status: 201, body: std.bytes.of_str(enq_xml) },
+        )
+    } {
+        let enq = azure.storage.queue.enqueue_message(azure.storage.queue.EnqueueMessageRequest {
+            queue: "jobs"
+            message_text: "hi <team> & \"all\""
+        })?
+        assert enq.message_id == "msg-1"
+        assert enq.pop_receipt == "pop+1/="
+    }
+
+    // 2. Dequeue
+    let deq_xml = "<?xml version=\"1.0\" encoding=\"utf-8\"?><QueueMessagesList><QueueMessage><MessageId>msg-1</MessageId><PopReceipt>pop+1/=</PopReceipt><DequeueCount>1</DequeueCount><MessageText>hi &lt;team&gt; &amp; &quot;all&quot;</MessageText></QueueMessage></QueueMessagesList>"
+    provide {
+        azure.core.Endpoint.Static(ep)
+        azure.core.Clock.Fixed(1_700_000_000)
+        azure.core.Random.Constant(0)
+        azure.core.RetryConfig.None
+        azure.core.TokenCredential.Static("q-tok", 1_900_000_000)
+        FlexMockTransport(
+            .Get,
+            "https://acct.queue.core.windows.net/jobs/messages?numofmessages=5",
+            .Some("x-ms-version"),
+            .Some("2018-03-28"),
+            .None,
+            azure.core.HttpResponse { status: 200, body: std.bytes.of_str(deq_xml) },
+        )
+    } {
+        let msgs = azure.storage.queue.dequeue_messages(azure.storage.queue.DequeueMessagesRequest {
+            queue: "jobs"
+            num_of_messages: .Some(5)
+        })?
+        assert msgs.len() == 1
+        assert msgs[0].message_text == "hi <team> & \"all\""
+        assert msgs[0].dequeue_count == .Some(1)
+    }
+
+    // 3. Peek
+    provide {
+        azure.core.Endpoint.Static(ep)
+        azure.core.Clock.Fixed(1_700_000_000)
+        azure.core.Random.Constant(0)
+        azure.core.RetryConfig.None
+        azure.core.TokenCredential.Static("q-tok", 1_900_000_000)
+        FlexMockTransport(
+            .Get,
+            "https://acct.queue.core.windows.net/jobs/messages?peekonly=true&numofmessages=1",
+            .None,
+            .None,
+            .None,
+            azure.core.HttpResponse { status: 200, body: std.bytes.of_str(deq_xml) },
+        )
+    } {
+        let peeked = azure.storage.queue.peek_messages(azure.storage.queue.PeekMessagesRequest {
+            queue: "jobs"
+            num_of_messages: .Some(1)
+        })?
+        assert peeked.len() == 1
+        assert peeked[0].message_id == "msg-1"
+    }
+
+    // 4. Delete message with percent-encoded popreceipt
+    provide {
+        azure.core.Endpoint.Static(ep)
+        azure.core.Clock.Fixed(1_700_000_000)
+        azure.core.Random.Constant(0)
+        azure.core.RetryConfig.None
+        azure.core.TokenCredential.Static("q-tok", 1_900_000_000)
+        FlexMockTransport(
+            .Delete,
+            "https://acct.queue.core.windows.net/jobs/messages/msg-1?popreceipt=pop%2B1%2F%3D",
+            .None,
+            .None,
+            .None,
+            azure.core.HttpResponse { status: 204 },
+        )
+    } {
+        let _ = azure.storage.queue.delete_message(azure.storage.queue.DeleteMessageRequest {
+            queue: "jobs"
+            message_id: "msg-1"
+            pop_receipt: "pop+1/="
+        })?
+    }
+}
+
+test "QueueNotFound XML error decoding" {
+    let ep = "https://acct.queue.core.windows.net"
+    let err_xml = "<?xml version=\"1.0\" encoding=\"utf-8\"?><Error><Code>QueueNotFound</Code><Message>The specified queue does not exist.</Message></Error>"
+    provide {
+        azure.core.Endpoint.Static(ep)
+        azure.core.Clock.Fixed(1_700_000_000)
+        azure.core.Random.Constant(0)
+        azure.core.RetryConfig.None
+        azure.core.TokenCredential.Static("q-tok", 1_900_000_000)
+        FlexMockTransport(
+            .Delete,
+            "https://acct.queue.core.windows.net/no-such-q",
+            .None,
+            .None,
+            .None,
+            azure.core.HttpResponse {
+                status: 404
+                headers: [azure.core.Header { name: "x-ms-error-code", value: "QueueNotFound" }]
+                body: std.bytes.of_str(err_xml)
+            },
+        )
+    } {
+        let r = try azure.storage.queue.delete_queue(azure.storage.queue.DeleteQueueRequest { queue: "no-such-q" })
+        assert r.is_err()
+        if r is .Err(e) {
+            assert e.code == .Some("QueueNotFound")
+            assert e.status == 404
+        }
+    }
+}

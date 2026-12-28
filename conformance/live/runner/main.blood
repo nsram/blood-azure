@@ -1,0 +1,407 @@
+namespace azure.conformance.live
+
+/// Returns true only when BLOOD_AZURE_LIVE_TESTS is explicitly "1".
+pub fn is_live_opt_in(raw: Option<str>) -> bool {
+    match raw {
+        .Some(v) => v == "1"
+        .None => false
+    }
+}
+
+/// Returns true only for safe test resource group names prefixed with rg-blood-azure-test-.
+pub fn is_safe_rg_name(name: str) -> bool {
+    name.starts_with("rg-blood-azure-test-") && name.len() > 20
+}
+
+priv fn log_line(msg: str) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    std.sys.Stdio.write_out(std.bytes.of_str("${msg}\n").view_of())?
+}
+
+priv fn fail_msg(msg: str) -> u8 needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("FAIL: ${msg}")
+    1
+}
+
+priv fn req_env(name: str) -> str needs { std.sys.Env, std.sys.Stdio } fails { std.NotFound } {
+    match std.sys.Env.var(name) {
+        .Some(v) => {
+            if v.is_empty() {
+                std.sys.Stdio.eprintln("FAIL: required environment variable '${name}' is empty")
+                fail std.NotFound {}
+            }
+            v
+        }
+        .None => {
+            std.sys.Stdio.eprintln("FAIL: required environment variable '${name}' is unset")
+            fail std.NotFound {}
+        }
+    }
+}
+
+priv fn opt_env(name: str) -> str needs { std.sys.Env } {
+    std.sys.Env.var(name) ?? ""
+}
+
+priv fn fmt_req_id(id: Option<str>) -> str {
+    match id {
+        .Some(v) => v.clone()
+        .None => "none"
+    }
+}
+
+pub fn main() -> u8 fails { std.sys.IoError } {
+    provide { std.sys.Host } {
+        if !is_live_opt_in(std.sys.Env.var("BLOOD_AZURE_LIVE_TESTS")) {
+            std.sys.Stdio.eprintln("REFUSED: set BLOOD_AZURE_LIVE_TESTS=1 to run live Azure smoke tests.")
+            return 2
+        }
+
+        let sub_id = try req_env("BLOOD_AZURE_ALLOWED_SUBSCRIPTION_ID")
+        let .Ok(subscription_id) = sub_id else { return 2 }
+
+        let rg_res = try req_env("BLOOD_AZURE_TEST_RG")
+        let .Ok(test_rg) = rg_res else { return 2 }
+        if !is_safe_rg_name(test_rg) {
+            return fail_msg("BLOOD_AZURE_TEST_RG must start with 'rg-blood-azure-test-'")
+        }
+
+        let location = match std.sys.Env.var("BLOOD_AZURE_LOCATION") {
+            .Some(v) if !v.is_empty() => v
+            _ => "eastus"
+        }
+
+        let blob_ep_res = try req_env("BLOOD_AZURE_BLOB_ENDPOINT")
+        let .Ok(blob_endpoint) = blob_ep_res else { return 2 }
+
+        let queue_ep_res = try req_env("BLOOD_AZURE_QUEUE_ENDPOINT")
+        let .Ok(queue_endpoint) = queue_ep_res else { return 2 }
+
+        let kv_ep_res = try req_env("BLOOD_AZURE_KEYVAULT_ENDPOINT")
+        let .Ok(kv_endpoint) = kv_ep_res else { return 2 }
+
+        let lro_rg = opt_env("BLOOD_AZURE_TEST_LRO_RG")
+        if !lro_rg.is_empty() && !is_safe_rg_name(lro_rg) {
+            return fail_msg("BLOOD_AZURE_TEST_LRO_RG must start with 'rg-blood-azure-test-'")
+        }
+
+        let transport_cfg = azure.transport.TransportConfig {
+            connect_timeout_ms: 10_000
+            total_timeout_ms: 30_000
+            verify_tls: true
+            ca_bundle_path: .None
+        }
+        let cli_cfg = azure.identity.AzureCliConfig {
+            program: "az"
+            refresh_skew_s: 300
+        }
+
+        // Step 1: AzureCliCredential multi-scope token acquisition (never log token values)
+        provide {
+            azure.transport.Native
+            azure.transport.CurlTransport(transport_cfg.clone())
+            azure.identity.ProcessRunner.Live
+            azure.identity.AzureCliCredential(cli_cfg.clone())
+            azure.core.Endpoint.Static(azure.resources.default_endpoint())
+            azure.core.RetryConfig.Default
+            azure.core.Clock.Live
+            azure.core.Random.System
+        } {
+            let t_arm = try azure.core.TokenCredential.get_token(azure.resources.default_scope())
+            let .Ok(arm_tok) = t_arm else { return fail_msg("Step 1: ARM token acquisition failed") }
+            log_line("[1/6] Auth (AzureCliCredential): ARM token acquired (expires_on=${arm_tok.expires_on_unix_s}, token=<redacted>)")?
+
+            let t_st = try azure.core.TokenCredential.get_token(azure.storage.blob.default_scope())
+            let .Ok(st_tok) = t_st else { return fail_msg("Step 1: Storage token acquisition failed") }
+            log_line("[1/6] Auth (AzureCliCredential): Storage token acquired (expires_on=${st_tok.expires_on_unix_s}, token=<redacted>)")?
+
+            let t_kv = try azure.core.TokenCredential.get_token(azure.keyvault.secrets.default_scope())
+            let .Ok(kv_tok) = t_kv else { return fail_msg("Step 1: Key Vault token acquisition failed") }
+            log_line("[1/6] Auth (AzureCliCredential): Key Vault token acquired (expires_on=${kv_tok.expires_on_unix_s}, token=<redacted>)")?
+
+            // Step 2: ARM ResourceGroups_Get, CheckExistence, List (+ optional LRO CRUD)
+            let rg_get = try azure.resources.get_resource_group(azure.resources.GetResourceGroupRequest {
+                subscription_id: subscription_id.clone()
+                resource_group_name: test_rg.clone()
+            })
+            let .Ok(rg_obj) = rg_get else { return fail_msg("Step 2: ResourceGroups_Get failed") }
+            log_line("[2/6] ARM ResourceGroups_Get: location=${rg_obj.location}")?
+
+            let rg_exists = try azure.resources.check_resource_group_existence(azure.resources.CheckResourceGroupExistenceRequest {
+                subscription_id: subscription_id.clone()
+                resource_group_name: test_rg.clone()
+            })
+            let .Ok(exists_flag) = rg_exists else { return fail_msg("Step 2: ResourceGroups_CheckExistence failed") }
+            if !exists_flag { return fail_msg("Step 2: expected test RG to exist") }
+
+            let rg_list = try azure.resources.list_resource_groups(azure.resources.ListResourceGroupsRequest {
+                subscription_id: subscription_id.clone()
+                top: .Some(10)
+            })
+            let .Ok(rgs) = rg_list else { return fail_msg("Step 2: ResourceGroups_List failed") }
+            log_line("[2/6] ARM ResourceGroups_List: count=${rgs.value.len()}, exists=${exists_flag}")?
+
+            if !lro_rg.is_empty() {
+                let tags: Map<str, str> = Map.new()
+                tags.insert("project", "blood-azure")
+                tags.insert("purpose", "v0.1.0-live-validation")
+                let created = try azure.resources.create_or_update_resource_group(azure.resources.CreateOrUpdateResourceGroupRequest {
+                    subscription_id: subscription_id.clone()
+                    resource_group_name: lro_rg.clone()
+                    body: azure.resources.ResourceGroup {
+                        location: location.clone()
+                        tags: .Some(tags)
+                    }
+                })
+                if created.is_err() { return fail_msg("Step 2: LRO test RG create failed") }
+                let del_res = try azure.resources.delete_resource_group(azure.resources.DeleteResourceGroupRequest {
+                    subscription_id: subscription_id.clone()
+                    resource_group_name: lro_rg.clone()
+                })
+                let .Ok(lro) = del_res else { return fail_msg("Step 2: LRO test RG delete failed") }
+                log_line("[2/6] ARM LRO DeleteResourceGroup: polls=${lro.polls}")?
+            }
+        }
+
+        // Step 3: Blob Storage CRUD + binary round-trip + 404 check
+        provide {
+            azure.transport.Native
+            azure.transport.CurlTransport(transport_cfg.clone())
+            azure.identity.ProcessRunner.Live
+            azure.identity.AzureCliCredential(cli_cfg.clone())
+            azure.core.Endpoint.Static(blob_endpoint)
+            azure.core.RetryConfig.Default
+            azure.core.Clock.Live
+            azure.core.Random.System
+        } {
+            let container = "blood-azure-smoke"
+            let blob_name = "dir/binary-sample.bin"
+            let payload: Vec<u8> = [0, 1, 2, 127, 128, 254, 255, 66, 76, 79, 79, 68]
+
+            let c_res = try azure.storage.blob.create_container(azure.storage.blob.CreateContainerRequest {
+                container: container.clone()
+            })
+            let .Ok(c_ok) = c_res else { return fail_msg("Step 3: Blob create_container failed") }
+
+            let lc_res = try azure.storage.blob.list_containers(azure.storage.blob.ListContainersRequest {
+                prefix: .Some("blood-azure-")
+            })
+            let .Ok(lc_ok) = lc_res else { return fail_msg("Step 3: Blob list_containers failed") }
+
+            let up_res = try azure.storage.blob.upload_blob(azure.storage.blob.UploadBlobRequest {
+                container: container.clone()
+                blob: blob_name.clone()
+                content_type: .Some("application/octet-stream")
+                body: payload.clone()
+            })
+            if up_res.is_err() { return fail_msg("Step 3: Blob upload_blob failed") }
+
+            let dl_res = try azure.storage.blob.download_blob(azure.storage.blob.DownloadBlobRequest {
+                container: container.clone()
+                blob: blob_name.clone()
+            })
+            let .Ok(dl_ok) = dl_res else { return fail_msg("Step 3: Blob download_blob failed") }
+            if dl_ok.body != payload { return fail_msg("Step 3: Blob binary payload mismatch") }
+
+            let del_b = try azure.storage.blob.delete_blob(azure.storage.blob.DeleteBlobRequest {
+                container: container.clone()
+                blob: blob_name.clone()
+            })
+            if del_b.is_err() { return fail_msg("Step 3: Blob delete_blob failed") }
+
+            let missing_b = try azure.storage.blob.download_blob(azure.storage.blob.DownloadBlobRequest {
+                container: container.clone()
+                blob: "does-not-exist-blood-azure.bin"
+            })
+            match missing_b {
+                .Ok(_) => return fail_msg("Step 3: expected 404 on missing blob")
+                .Err(e) => {
+                    if e.status != 404 { return fail_msg("Step 3: expected HTTP 404 on missing blob") }
+                }
+            }
+
+            let del_c = try azure.storage.blob.delete_container(azure.storage.blob.DeleteContainerRequest {
+                container: container.clone()
+            })
+            if del_c.is_err() { return fail_msg("Step 3: Blob delete_container failed") }
+
+            log_line("[3/6] Blob Storage: CRUD + binary round-trip (${payload.len()} bytes) + 404 verified (containers=${lc_ok.containers.len()}, req_id=${fmt_req_id(c_ok.request_id)})")?
+        }
+
+        // Step 4: Queue Storage CRUD + message lifecycle + 404 check
+        provide {
+            azure.transport.Native
+            azure.transport.CurlTransport(transport_cfg.clone())
+            azure.identity.ProcessRunner.Live
+            azure.identity.AzureCliCredential(cli_cfg.clone())
+            azure.core.Endpoint.Static(queue_endpoint)
+            azure.core.RetryConfig.Default
+            azure.core.Clock.Live
+            azure.core.Random.System
+        } {
+            let queue_name = "blood-azure-smoke-q"
+            let msg_text = "blood-azure <smoke> & xml-check"
+
+            let cq = try azure.storage.queue.create_queue(azure.storage.queue.CreateQueueRequest {
+                queue: queue_name.clone()
+            })
+            let .Ok(cq_ok) = cq else { return fail_msg("Step 4: Queue create_queue failed") }
+
+            let lq = try azure.storage.queue.list_queues(azure.storage.queue.ListQueuesRequest {
+                prefix: .Some("blood-azure-")
+            })
+            let .Ok(lq_ok) = lq else { return fail_msg("Step 4: Queue list_queues failed") }
+
+            let enq = try azure.storage.queue.enqueue_message(azure.storage.queue.EnqueueMessageRequest {
+                queue: queue_name.clone()
+                message_text: msg_text.clone()
+            })
+            if enq.is_err() { return fail_msg("Step 4: Queue enqueue_message failed") }
+
+            let pk = try azure.storage.queue.peek_messages(azure.storage.queue.PeekMessagesRequest {
+                queue: queue_name.clone()
+                num_of_messages: .Some(1)
+            })
+            let .Ok(pk_ok) = pk else { return fail_msg("Step 4: Queue peek_messages failed") }
+            if pk_ok.len() != 1 || pk_ok[0].message_text != msg_text {
+                return fail_msg("Step 4: Queue peek_messages payload mismatch")
+            }
+
+            let dq = try azure.storage.queue.dequeue_messages(azure.storage.queue.DequeueMessagesRequest {
+                queue: queue_name.clone()
+                num_of_messages: .Some(1)
+                visibility_timeout: .Some(30)
+            })
+            let .Ok(dq_ok) = dq else { return fail_msg("Step 4: Queue dequeue_messages failed") }
+            if dq_ok.len() != 1 || dq_ok[0].message_text != msg_text {
+                return fail_msg("Step 4: Queue dequeue_messages payload mismatch")
+            }
+
+            let dm = try azure.storage.queue.delete_message(azure.storage.queue.DeleteMessageRequest {
+                queue: queue_name.clone()
+                message_id: dq_ok[0].message_id.clone()
+                pop_receipt: dq_ok[0].pop_receipt.clone()
+            })
+            if dm.is_err() { return fail_msg("Step 4: Queue delete_message failed") }
+
+            let del_q = try azure.storage.queue.delete_queue(azure.storage.queue.DeleteQueueRequest {
+                queue: queue_name.clone()
+            })
+            if del_q.is_err() { return fail_msg("Step 4: Queue delete_queue failed") }
+
+            let missing_q = try azure.storage.queue.peek_messages(azure.storage.queue.PeekMessagesRequest {
+                queue: "blood-azure-nonexistent-q-404"
+                num_of_messages: .Some(1)
+            })
+            match missing_q {
+                .Ok(_) => return fail_msg("Step 4: expected 404 on missing queue")
+                .Err(e) => {
+                    if e.status != 404 { return fail_msg("Step 4: expected HTTP 404 on missing queue") }
+                }
+            }
+
+            log_line("[4/6] Queue Storage: CRUD + enqueue/peek/dequeue/delete + 404 verified (queues=${lq_ok.queues.len()}, req_id=${fmt_req_id(cq_ok.request_id)})")?
+        }
+
+        // Step 5: Key Vault Secrets CRUD + 404 check (NEVER log secret value)
+        provide {
+            azure.transport.Native
+            azure.transport.CurlTransport(transport_cfg.clone())
+            azure.identity.ProcessRunner.Live
+            azure.identity.AzureCliCredential(cli_cfg.clone())
+            azure.core.Endpoint.Static(kv_endpoint)
+            azure.core.RetryConfig.Default
+            azure.core.Clock.Live
+            azure.core.Random.System
+        } {
+            let secret_name = "blood-azure-smoke-secret"
+            let secret_val = "v010-smoke-check-value"
+
+            let set_res = try azure.keyvault.secrets.set_secret(azure.keyvault.secrets.SetSecretRequest {
+                secret_name: secret_name.clone()
+                body: azure.keyvault.secrets.SetSecretParameters {
+                    value: secret_val.clone()
+                    content_type: .Some("text/plain")
+                }
+            })
+            if set_res.is_err() { return fail_msg("Step 5: Key Vault set_secret failed") }
+
+            let get_res = try azure.keyvault.secrets.get_secret(azure.keyvault.secrets.GetSecretRequest {
+                secret_name: secret_name.clone()
+            })
+            let .Ok(bundle) = get_res else { return fail_msg("Step 5: Key Vault get_secret failed") }
+            if bundle.value != .Some(secret_val) {
+                return fail_msg("Step 5: Key Vault get_secret value mismatch")
+            }
+
+            let list_res = try azure.keyvault.secrets.get_secrets(azure.keyvault.secrets.GetSecretsRequest {
+                max_results: .Some(10)
+            })
+            let .Ok(listed) = list_res else { return fail_msg("Step 5: Key Vault get_secrets failed") }
+
+            let del_res = try azure.keyvault.secrets.delete_secret(azure.keyvault.secrets.DeleteSecretRequest {
+                secret_name: secret_name.clone()
+            })
+            if del_res.is_err() { return fail_msg("Step 5: Key Vault delete_secret failed") }
+
+            let missing_s = try azure.keyvault.secrets.get_secret(azure.keyvault.secrets.GetSecretRequest {
+                secret_name: "blood-azure-missing-secret-404"
+            })
+            match missing_s {
+                .Ok(_) => return fail_msg("Step 5: expected 404 on missing secret")
+                .Err(e) => {
+                    if e.status != 404 { return fail_msg("Step 5: expected HTTP 404 on missing secret") }
+                }
+            }
+
+            log_line("[5/6] Key Vault Secrets: set/get/list/delete + 404 verified (listed=${listed.value.len()}, value=<redacted>)")?
+        }
+
+        // Step 6: Optional ClientSecretCredential check when SP env vars are provided
+        let sp_tenant = opt_env("BLOOD_AZURE_SP_TENANT_ID")
+        let sp_client = opt_env("BLOOD_AZURE_SP_CLIENT_ID")
+        let sp_secret = opt_env("BLOOD_AZURE_SP_CLIENT_SECRET")
+        if !sp_tenant.is_empty() && !sp_client.is_empty() && !sp_secret.is_empty() {
+            let sp_cfg = azure.identity.ClientSecretConfig {
+                tenant_id: sp_tenant
+                client_id: sp_client
+                client_secret: sp_secret
+            }
+            let summary = azure.identity.redact_client_secret_config(sp_cfg)
+            provide {
+                azure.transport.Native
+                azure.transport.CurlTransport(transport_cfg)
+                azure.identity.ClientSecretCredential(sp_cfg)
+                azure.core.Endpoint.Static(azure.resources.default_endpoint())
+                azure.core.RetryConfig.Default
+                azure.core.Clock.Live
+                azure.core.Random.System
+            } {
+                let sp_check = try azure.resources.check_resource_group_existence(azure.resources.CheckResourceGroupExistenceRequest {
+                    subscription_id: subscription_id
+                    resource_group_name: test_rg
+                })
+                let .Ok(ok) = sp_check else { return fail_msg("Step 6: ClientSecretCredential ARM check failed") }
+                log_line("[6/6] ClientSecretCredential: verified (${summary}, exists=${ok})")?
+            }
+        } else {
+            log_line("[6/6] ClientSecretCredential: skipped (BLOOD_AZURE_SP_* env vars not set)")?
+        }
+
+        log_line("LIVE_SMOKE_OK")?
+        0
+    }
+}
+
+test "live runner opt-in guard requires exact 1" {
+    assert(!is_live_opt_in(.None))
+    assert(!is_live_opt_in(.Some("")))
+    assert(!is_live_opt_in(.Some("0")))
+    assert(!is_live_opt_in(.Some("true")))
+    assert(is_live_opt_in(.Some("1")))
+}
+
+test "live runner safe resource group prefix guard" {
+    assert(!is_safe_rg_name("prod-rg"))
+    assert(!is_safe_rg_name("rg-blood-azure-test-"))
+    assert(is_safe_rg_name("rg-blood-azure-test-v010"))
+}

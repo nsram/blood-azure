@@ -1,0 +1,56 @@
+namespace azure.examples.list_resource_groups
+
+/// Lists resource groups for AZURE_SUBSCRIPTION_ID against AZURE_ENDPOINT (default ARM).
+/// Uses AZURE_ACCESS_TOKEN when set, otherwise falls back to AzureCliCredential.
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        let .Some(sub_id) = std.sys.Env.var("AZURE_SUBSCRIPTION_ID") else {
+            std.sys.Stdio.eprintln("error: set AZURE_SUBSCRIPTION_ID (and optional AZURE_ENDPOINT, AZURE_ACCESS_TOKEN)")
+            return 2
+        }
+        let endpoint = std.sys.Env.var("AZURE_ENDPOINT") ?? azure.resources.default_endpoint()
+        let token_opt = std.sys.Env.var("AZURE_ACCESS_TOKEN")
+        let transport_cfg = azure.transport.TransportConfig {}
+
+        let res = try {
+            provide {
+                azure.transport.Native
+                azure.transport.CurlTransport(transport_cfg)
+                azure.core.Clock.Live
+                azure.core.Random.System
+                azure.core.RetryConfig.Default
+                azure.core.Endpoint.Static(endpoint)
+                azure.identity.ProcessRunner.Live
+            } {
+                match token_opt {
+                    .Some(tok) => provide { azure.core.TokenCredential.Static(tok, 4_000_000_000) } {
+                        azure.resources.list_resource_groups_all(
+                            azure.resources.ListResourceGroupsRequest { subscription_id: sub_id },
+                            10,
+                        )?
+                    }
+                    .None => provide { azure.identity.AzureCliCredential(azure.identity.AzureCliConfig {}) } {
+                        azure.resources.list_resource_groups_all(
+                            azure.resources.ListResourceGroupsRequest { subscription_id: sub_id },
+                            10,
+                        )?
+                    }
+                }
+            }
+        }
+
+        match res {
+            .Ok(groups) => {
+                for rg in groups {
+                    let name = rg.name ?? "<unnamed>"
+                    if (try std.sys.Stdio.write_out(std.bytes.of_str("${name}\t${rg.location}\n").view_of())).is_err() { return 1 }
+                }
+                0
+            }
+            .Err(e) => {
+                std.sys.Stdio.eprintln("azure.resources error (${e.status}): ${e.message}")
+                1
+            }
+        }
+    }
+}

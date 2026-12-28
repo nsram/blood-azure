@@ -1,0 +1,13 @@
+/// Live local Azurite HTTPS + Basic OAuth integration test binary for
+/// azure.storage.blob, azure.storage.queue, and azure.transport (libcurl C FFI).
+Package {
+    name: "azure.conformance.emulator"
+    version: "0.1.0"
+    entry: "azure.conformance.emulator.main"
+    deps: [
+        Dep { name: "azure.core", caps: [] }
+        Dep { name: "azure.storage.blob", caps: [] }
+        Dep { name: "azure.storage.queue", caps: [] }
+        Dep { name: "azure.transport", allow_ffi: true }
+    ]
+}

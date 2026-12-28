@@ -1,0 +1,75 @@
+namespace azure.core
+
+/// Injectable clock service for deterministic token expiry and retry backoff tests.
+pub service Clock {
+    fn now_unix_s() -> i64
+    fn sleep_ms(ms: u64)
+}
+
+/// Live wall-clock and sleep implementation backed by std.sys.Clock.
+pub layer Clock.Live: Clock needs { std.sys.Clock } {
+    fn now_unix_s() -> i64 {
+        std.sys.Clock.wall().ns / 1_000_000_000
+    }
+
+    fn sleep_ms(ms: u64) {
+        if ms > 0 {
+            std.sys.Clock.sleep(std.time.Duration { ns: (ms * 1_000_000).to_i64() })
+        }
+    }
+}
+
+/// Fixed-time clock with no-op sleep for deterministic unit tests.
+pub layer Clock.Fixed(now_s: i64): Clock {
+    fn now_unix_s() -> i64 { now_s }
+    fn sleep_ms(_ms: u64) {}
+}
+
+/// Injectable randomness service for deterministic retry jitter.
+pub service Random {
+    fn next_u64() -> u64
+}
+
+/// Constant random source for deterministic tests.
+pub layer Random.Constant(val: u64): Random {
+    fn next_u64() -> u64 { val }
+}
+
+@overflow(wrap)
+priv fn xorshift64(mut s: u64) -> u64 {
+    let x = s
+    x = x ^ (x << 13)
+    x = x ^ (x >> 7)
+    x = x ^ (x << 17)
+    s = x
+    x
+}
+
+priv fn init_prng_state(seed: u64) -> std.sync.Mutex<u64> {
+    let s: u64 = if seed == 0 { 0x9E37_79B9_7F4A_7C15 } else { seed }
+    std.sync.Mutex.new(s)
+}
+
+/// Deterministic xorshift64 PRNG layer for reproducible jitter tests.
+pub layer Random.Deterministic(seed: u64): Random {
+    let state: std.sync.Mutex<u64> = init_prng_state(seed)
+
+    fn next_u64() -> u64 {
+        state.with { mut s => xorshift64(mut s) }
+    }
+}
+
+/// System-seeded xorshift64 PRNG layer backed by std.sys.Clock monotonic time.
+pub layer Random.System: Random needs { std.sys.Clock } {
+    let state: std.sync.Mutex<u64> = std.sync.Mutex.new(0)
+
+    fn next_u64() -> u64 {
+        state.with { mut s =>
+            if s == 0 {
+                let seed = std.sys.Clock.now()
+                s = if seed == 0 { 0x9E37_79B9_7F4A_7C15 } else { seed }
+            }
+            xorshift64(mut s)
+        }
+    }
+}

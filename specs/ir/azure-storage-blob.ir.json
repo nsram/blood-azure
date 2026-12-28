@@ -1,0 +1,511 @@
+{
+  "irVersion": "0.2.0",
+  "protocol": "storage-blob",
+  "source": {
+    "repo": "Azure/azure-rest-api-specs",
+    "commit": "699b1cecd72ba8c3fb61586603b1225b0abfcb20",
+    "specPath": "specification/storage/data-plane/BlobStorage/stable/2024-08-04/blob.json",
+    "apiVersion": "2024-08-04"
+  },
+  "service": {
+    "name": "storage.blob",
+    "packageName": "azure.storage.blob",
+    "namespace": "azure.storage.blob",
+    "title": "Azure Storage Blob Service",
+    "apiVersion": "2024-08-04",
+    "defaultScope": "https://storage.azure.com/.default"
+  },
+  "schemas": {
+    "StorageVoidResponse": {
+      "kind": "struct",
+      "json": false,
+      "description": "Response metadata for empty-body Azure Storage operations.",
+      "fields": [
+        {
+          "name": "request_id",
+          "type": "string",
+          "required": false,
+          "description": "x-ms-request-id response header."
+        }
+      ]
+    },
+    "ContainerCreateResponse": {
+      "kind": "struct",
+      "json": false,
+      "description": "Response metadata for Container_Create.",
+      "fields": [
+        {
+          "name": "etag",
+          "type": "string",
+          "required": false,
+          "description": "Entity tag of the created container."
+        },
+        {
+          "name": "last_modified",
+          "type": "string",
+          "required": false,
+          "description": "Last-Modified timestamp."
+        },
+        {
+          "name": "request_id",
+          "type": "string",
+          "required": false,
+          "description": "x-ms-request-id response header."
+        }
+      ]
+    },
+    "ContainerItem": {
+      "kind": "struct",
+      "json": false,
+      "description": "A container entry returned by Service_ListContainersSegment.",
+      "fields": [
+        {
+          "name": "name",
+          "type": "string",
+          "required": true,
+          "description": "Container name."
+        },
+        {
+          "name": "etag",
+          "type": "string",
+          "required": false,
+          "description": "Container ETag."
+        },
+        {
+          "name": "last_modified",
+          "type": "string",
+          "required": false,
+          "description": "Container Last-Modified timestamp."
+        }
+      ]
+    },
+    "ListContainersResponse": {
+      "kind": "struct",
+      "json": false,
+      "description": "Page of containers returned by Service_ListContainersSegment.",
+      "fields": [
+        {
+          "name": "containers",
+          "type": "array<ContainerItem>",
+          "required": true,
+          "description": "Containers in this page."
+        },
+        {
+          "name": "next_marker",
+          "type": "string",
+          "required": false,
+          "description": "Continuation marker when more pages exist."
+        },
+        {
+          "name": "request_id",
+          "type": "string",
+          "required": false,
+          "description": "x-ms-request-id response header."
+        }
+      ]
+    },
+    "BlobUploadResponse": {
+      "kind": "struct",
+      "json": false,
+      "description": "Response metadata for BlockBlob_Upload.",
+      "fields": [
+        {
+          "name": "etag",
+          "type": "string",
+          "required": false,
+          "description": "Entity tag of the uploaded blob."
+        },
+        {
+          "name": "last_modified",
+          "type": "string",
+          "required": false,
+          "description": "Last-Modified timestamp."
+        },
+        {
+          "name": "content_md5",
+          "type": "string",
+          "required": false,
+          "description": "Base64 MD5 checksum returned by Storage."
+        },
+        {
+          "name": "request_id",
+          "type": "string",
+          "required": false,
+          "description": "x-ms-request-id response header."
+        }
+      ]
+    },
+    "BlobDownloadResponse": {
+      "kind": "struct",
+      "json": false,
+      "description": "Downloaded blob payload and response metadata.",
+      "fields": [
+        {
+          "name": "body",
+          "type": "bytes",
+          "required": true,
+          "description": "Raw binary blob payload."
+        },
+        {
+          "name": "content_type",
+          "type": "string",
+          "required": false,
+          "description": "Content-Type header."
+        },
+        {
+          "name": "etag",
+          "type": "string",
+          "required": false,
+          "description": "Entity tag of the blob."
+        },
+        {
+          "name": "last_modified",
+          "type": "string",
+          "required": false,
+          "description": "Last-Modified timestamp."
+        },
+        {
+          "name": "request_id",
+          "type": "string",
+          "required": false,
+          "description": "x-ms-request-id response header."
+        }
+      ]
+    },
+    "BlobItem": {
+      "kind": "struct",
+      "json": false,
+      "description": "A blob entry returned by Container_ListBlobFlatSegment (Deleted and Snapshot are optional per Azure wire behavior).",
+      "fields": [
+        {
+          "name": "name",
+          "type": "string",
+          "required": true,
+          "description": "Blob name."
+        },
+        {
+          "name": "content_length",
+          "type": "u64",
+          "required": false,
+          "description": "Blob content length in bytes."
+        },
+        {
+          "name": "content_type",
+          "type": "string",
+          "required": false,
+          "description": "Blob Content-Type."
+        },
+        {
+          "name": "etag",
+          "type": "string",
+          "required": false,
+          "description": "Blob ETag."
+        },
+        {
+          "name": "last_modified",
+          "type": "string",
+          "required": false,
+          "description": "Blob Last-Modified timestamp."
+        },
+        {
+          "name": "blob_type",
+          "type": "string",
+          "required": false,
+          "description": "Blob type (e.g. BlockBlob)."
+        },
+        {
+          "name": "deleted",
+          "type": "bool",
+          "required": false,
+          "description": "Present only when include=deleted is requested."
+        },
+        {
+          "name": "snapshot",
+          "type": "string",
+          "required": false,
+          "description": "Present only for blob snapshots."
+        }
+      ]
+    },
+    "ListBlobsResponse": {
+      "kind": "struct",
+      "json": false,
+      "description": "Page of blobs returned by Container_ListBlobFlatSegment.",
+      "fields": [
+        {
+          "name": "blobs",
+          "type": "array<BlobItem>",
+          "required": true,
+          "description": "Blobs in this page."
+        },
+        {
+          "name": "next_marker",
+          "type": "string",
+          "required": false,
+          "description": "Continuation marker when more pages exist."
+        },
+        {
+          "name": "request_id",
+          "type": "string",
+          "required": false,
+          "description": "x-ms-request-id response header."
+        }
+      ]
+    }
+  },
+  "operations": [
+    {
+      "operationId": "Container_Create",
+      "fnName": "create_container",
+      "requestType": "CreateContainerRequest",
+      "description": "creates a new container under the specified account. If the container with the same name already exists, the operation fails",
+      "httpMethod": "PUT",
+      "pathTemplate": "/{containerName}",
+      "parameters": [
+        {
+          "name": "containerName",
+          "field": "container",
+          "in": "path",
+          "required": true,
+          "type": "string"
+        },
+        {
+          "name": "restype",
+          "in": "query",
+          "required": true,
+          "type": "string",
+          "constantValue": "container"
+        }
+      ],
+      "responseKind": "storageContainerCreate",
+      "responseType": "ContainerCreateResponse"
+    },
+    {
+      "operationId": "Container_Delete",
+      "fnName": "delete_container",
+      "requestType": "DeleteContainerRequest",
+      "description": "operation marks the specified container for deletion. The container and any blobs contained within it are later deleted during garbage collection",
+      "httpMethod": "DELETE",
+      "pathTemplate": "/{containerName}",
+      "parameters": [
+        {
+          "name": "containerName",
+          "field": "container",
+          "in": "path",
+          "required": true,
+          "type": "string"
+        },
+        {
+          "name": "restype",
+          "in": "query",
+          "required": true,
+          "type": "string",
+          "constantValue": "container"
+        }
+      ],
+      "responseKind": "storageVoid",
+      "responseType": "StorageVoidResponse"
+    },
+    {
+      "operationId": "Service_ListContainersSegment",
+      "fnName": "list_containers",
+      "requestType": "ListContainersRequest",
+      "description": "The List Containers Segment operation returns a list of the containers under the specified account",
+      "httpMethod": "GET",
+      "pathTemplate": "/",
+      "parameters": [
+        {
+          "name": "comp",
+          "in": "query",
+          "required": true,
+          "type": "string",
+          "constantValue": "list"
+        },
+        {
+          "name": "prefix",
+          "field": "prefix",
+          "in": "query",
+          "required": false,
+          "type": "string"
+        },
+        {
+          "name": "marker",
+          "field": "marker",
+          "in": "query",
+          "required": false,
+          "type": "string"
+        },
+        {
+          "name": "maxresults",
+          "field": "max_results",
+          "in": "query",
+          "required": false,
+          "type": "u32"
+        }
+      ],
+      "responseKind": "storageListContainers",
+      "responseType": "ListContainersResponse",
+      "pagination": {
+        "kind": "storageMarker",
+        "itemType": "ContainerItem",
+        "itemsField": "containers"
+      }
+    },
+    {
+      "operationId": "BlockBlob_Upload",
+      "fnName": "upload_blob",
+      "requestType": "UploadBlobRequest",
+      "description": "The Upload Block Blob operation updates the content of an existing block blob. Updating an existing block blob overwrites any existing metadata on the blob. Partial updates are not supported with Put Blob; the content of the existing blob is overwritten with the content of the new blob. To perform a partial update of the content of a block blob, use the Put Block List operation.",
+      "httpMethod": "PUT",
+      "pathTemplate": "/{containerName}/{blob}",
+      "parameters": [
+        {
+          "name": "containerName",
+          "field": "container",
+          "in": "path",
+          "required": true,
+          "type": "string"
+        },
+        {
+          "name": "blob",
+          "field": "blob",
+          "in": "pathSegments",
+          "required": true,
+          "type": "string"
+        },
+        {
+          "name": "Content-Type",
+          "field": "content_type",
+          "in": "contentType",
+          "required": false,
+          "type": "string",
+          "defaultValue": "application/octet-stream"
+        }
+      ],
+      "fixedHeaders": [
+        {
+          "name": "x-ms-blob-type",
+          "value": "BlockBlob"
+        }
+      ],
+      "bodyParam": {
+        "field": "body",
+        "type": "bytes",
+        "encoding": "binary"
+      },
+      "responseKind": "storageBlobUpload",
+      "responseType": "BlobUploadResponse"
+    },
+    {
+      "operationId": "Blob_Download",
+      "fnName": "download_blob",
+      "requestType": "DownloadBlobRequest",
+      "description": "The Download operation reads or downloads a blob from the system, including its metadata and properties. You can also call Download to read a snapshot.",
+      "httpMethod": "GET",
+      "pathTemplate": "/{containerName}/{blob}",
+      "parameters": [
+        {
+          "name": "containerName",
+          "field": "container",
+          "in": "path",
+          "required": true,
+          "type": "string"
+        },
+        {
+          "name": "blob",
+          "field": "blob",
+          "in": "pathSegments",
+          "required": true,
+          "type": "string"
+        }
+      ],
+      "responseKind": "storageBlobDownload",
+      "responseType": "BlobDownloadResponse"
+    },
+    {
+      "operationId": "Blob_Delete",
+      "fnName": "delete_blob",
+      "requestType": "DeleteBlobRequest",
+      "description": "If the storage account's soft delete feature is disabled then, when a blob is deleted, it is permanently removed from the storage account. If the storage account's soft delete feature is enabled, then, when a blob is deleted, it is marked for deletion and becomes inaccessible immediately. However, the blob service retains the blob or snapshot for the number of days specified by the DeleteRetentionPolicy section of [Storage service properties] (Set-Blob-Service-Properties.md). After the specified number of days has passed, the blob's data is permanently removed from the storage account. Note that you continue to be charged for the soft-deleted blob's storage until it is permanently removed. Use the List Blobs API and specify the \"include=deleted\" query parameter to discover which blobs and snapshots have been soft deleted. You can then use the Undelete Blob API to restore a soft-deleted blob. All other operations on a soft-deleted blob or snapshot causes the service to return an HTTP status code of 404 (ResourceNotFound).",
+      "httpMethod": "DELETE",
+      "pathTemplate": "/{containerName}/{blob}",
+      "parameters": [
+        {
+          "name": "containerName",
+          "field": "container",
+          "in": "path",
+          "required": true,
+          "type": "string"
+        },
+        {
+          "name": "blob",
+          "field": "blob",
+          "in": "pathSegments",
+          "required": true,
+          "type": "string"
+        }
+      ],
+      "responseKind": "storageVoid",
+      "responseType": "StorageVoidResponse"
+    },
+    {
+      "operationId": "Container_ListBlobFlatSegment",
+      "fnName": "list_blobs",
+      "requestType": "ListBlobsRequest",
+      "description": "[Update] The List Blobs operation returns a list of the blobs under the specified container",
+      "httpMethod": "GET",
+      "pathTemplate": "/{containerName}",
+      "parameters": [
+        {
+          "name": "containerName",
+          "field": "container",
+          "in": "path",
+          "required": true,
+          "type": "string"
+        },
+        {
+          "name": "restype",
+          "in": "query",
+          "required": true,
+          "type": "string",
+          "constantValue": "container"
+        },
+        {
+          "name": "comp",
+          "in": "query",
+          "required": true,
+          "type": "string",
+          "constantValue": "list"
+        },
+        {
+          "name": "prefix",
+          "field": "prefix",
+          "in": "query",
+          "required": false,
+          "type": "string"
+        },
+        {
+          "name": "marker",
+          "field": "marker",
+          "in": "query",
+          "required": false,
+          "type": "string"
+        },
+        {
+          "name": "maxresults",
+          "field": "max_results",
+          "in": "query",
+          "required": false,
+          "type": "u32"
+        }
+      ],
+      "responseKind": "storageListBlobs",
+      "responseType": "ListBlobsResponse",
+      "pagination": {
+        "kind": "storageMarker",
+        "itemType": "BlobItem",
+        "itemsField": "blobs"
+      }
+    }
+  ]
+}

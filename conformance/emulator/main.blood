@@ -1,0 +1,307 @@
+namespace azure.conformance.emulator
+
+priv fn log_line(msg: str) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    std.sys.Stdio.write_out(std.bytes.of_str("${msg}\n").view_of())?
+}
+
+priv fn fail_msg(msg: str) -> u8 needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln("FAIL: ${msg}")
+    1
+}
+
+pub fn main() -> u8 fails { std.sys.IoError } {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        if args.len() < 4 {
+            std.sys.Stdio.eprintln("usage: azurite-runner <blob_base_url> <queue_base_url> <ca_cert_pem> <dummy_jwt>")
+            return 2
+        }
+        let blob_url = args[0].clone()
+        let queue_url = args[1].clone()
+        let ca_path = args[2].clone()
+        let dummy_jwt = args[3].clone()
+
+        // 0. Prove TLS verification rejects Azurite's self-signed cert when ca_bundle_path is .None
+        let untrusted_cfg = azure.transport.TransportConfig {
+            connect_timeout_ms: 5_000
+            total_timeout_ms: 10_000
+            verify_tls: true
+            ca_bundle_path: .None
+        }
+        provide {
+            azure.transport.Native
+            azure.transport.CurlTransport(untrusted_cfg)
+            azure.core.TokenCredential.Static(dummy_jwt.clone(), 4_000_000_000)
+            azure.core.Endpoint.Static(blob_url.clone())
+            azure.core.RetryConfig.None
+            azure.core.Clock.Live
+            azure.core.Random.System
+        } {
+            let tls_res = try azure.storage.blob.list_containers(azure.storage.blob.ListContainersRequest {})
+            match tls_res {
+                .Ok(_) => return fail_msg("expected TLS verification failure without custom CA bundle")
+                .Err(e) => {
+                    if e.kind != .Transport || e.code != .Some("TlsError") {
+                        return fail_msg("expected TlsError without CA bundle, got: ${e.message}")
+                    }
+                }
+            }
+        }
+        log_line("[1/12] TLS verification enforced: untrusted self-signed cert rejected with TlsError")?
+
+        let cfg = azure.transport.TransportConfig {
+            connect_timeout_ms: 5_000
+            total_timeout_ms: 15_000
+            verify_tls: true
+            ca_bundle_path: .Some(ca_path)
+        }
+
+        // === BLOB STORAGE TESTS (HTTPS + Basic OAuth + local CA verification) ===
+        provide {
+            azure.transport.Native
+            azure.transport.CurlTransport(cfg.clone())
+            azure.core.TokenCredential.Static(dummy_jwt.clone(), 4_000_000_000)
+            azure.core.Endpoint.Static(blob_url)
+            azure.core.RetryConfig.None
+            azure.core.Clock.Live
+            azure.core.Random.System
+        } {
+            // 2. Create 3 containers
+            let c1 = try azure.storage.blob.create_container(azure.storage.blob.CreateContainerRequest { container: "c-alpha" })
+            if c1.is_err() { return fail_msg("create_container c-alpha failed") }
+            let c2 = try azure.storage.blob.create_container(azure.storage.blob.CreateContainerRequest { container: "c-beta" })
+            if c2.is_err() { return fail_msg("create_container c-beta failed") }
+            let c3 = try azure.storage.blob.create_container(azure.storage.blob.CreateContainerRequest { container: "c-gamma" })
+            if c3.is_err() { return fail_msg("create_container c-gamma failed") }
+            log_line("[2/12] Blob: created 3 containers (c-alpha, c-beta, c-gamma)")?
+
+            // 3. Duplicate container -> 409 ContainerAlreadyExists XML error
+            let dup = try azure.storage.blob.create_container(azure.storage.blob.CreateContainerRequest { container: "c-alpha" })
+            match dup {
+                .Ok(_) => return fail_msg("expected 409 ContainerAlreadyExists")
+                .Err(e) => {
+                    if e.status != 409 || e.code != .Some("ContainerAlreadyExists") {
+                        return fail_msg("expected 409 ContainerAlreadyExists, got status=${e.status} code=${e.code ?? ""}")
+                    }
+                }
+            }
+            log_line("[3/12] Blob: duplicate container returned 409 ContainerAlreadyExists XML error")?
+
+            // 4. List containers with NextMarker pagination (max_results=2 across 3 containers)
+            let p1 = try azure.storage.blob.list_containers(azure.storage.blob.ListContainersRequest {
+                prefix: .Some("c-")
+                max_results: .Some(2)
+            })
+            match p1 {
+                .Err(e) => return fail_msg("list_containers page 1 failed: ${e.message}")
+                .Ok(seg) => {
+                    if seg.containers.len() != 2 || seg.next_marker.is_none() {
+                        return fail_msg("expected 2 containers + NextMarker on page 1, got ${seg.containers.len()}")
+                    }
+                }
+            }
+            let all_c = try azure.storage.blob.list_containers_all(azure.storage.blob.ListContainersRequest {
+                prefix: .Some("c-")
+                max_results: .Some(2)
+            }, 10)
+            match all_c {
+                .Err(e) => return fail_msg("list_containers_all failed: ${e.message}")
+                .Ok(items) => {
+                    if items.len() != 3 {
+                        return fail_msg("expected 3 containers across NextMarker pages, got ${items.len()}")
+                    }
+                }
+            }
+            log_line("[4/12] Blob: list_containers + NextMarker pagination returned all 3 containers")?
+
+            // 5. Upload & download binary blob with embedded NUL and non-UTF-8 bytes
+            let bin_payload: Vec<u8> = [0, 1, 255, 254, 128, 0, 66, 108, 111, 111, 100, 0, 127, 192]
+            let up = try azure.storage.blob.upload_blob(azure.storage.blob.UploadBlobRequest {
+                container: "c-alpha"
+                blob: "bin/raw.dat"
+                content_type: .Some("application/octet-stream")
+                body: bin_payload.clone()
+            })
+            if up.is_err() { return fail_msg("upload_blob binary failed") }
+
+            let dl = try azure.storage.blob.download_blob(azure.storage.blob.DownloadBlobRequest {
+                container: "c-alpha"
+                blob: "bin/raw.dat"
+            })
+            match dl {
+                .Err(e) => return fail_msg("download_blob binary failed: ${e.message}")
+                .Ok(resp) => {
+                    if resp.body != bin_payload {
+                        return fail_msg("downloaded binary blob bytes did not match uploaded payload")
+                    }
+                }
+            }
+            log_line("[5/12] Blob: binary upload + download verified byte-for-byte (14 bytes incl. NUL & non-UTF-8)")?
+
+            // 6. Upload 2 more blobs and verify list_blobs_all NextMarker pagination
+            let _u2 = try azure.storage.blob.upload_blob(azure.storage.blob.UploadBlobRequest {
+                container: "c-alpha"
+                blob: "bin/b2.dat"
+                content_type: .Some("application/octet-stream")
+                body: std.bytes.of_str("two")
+            })
+            let _u3 = try azure.storage.blob.upload_blob(azure.storage.blob.UploadBlobRequest {
+                container: "c-alpha"
+                blob: "bin/b3.dat"
+                content_type: .Some("application/octet-stream")
+                body: std.bytes.of_str("three")
+            })
+            let all_b = try azure.storage.blob.list_blobs_all(azure.storage.blob.ListBlobsRequest {
+                container: "c-alpha"
+                prefix: .Some("bin/")
+                max_results: .Some(2)
+            }, 10)
+            match all_b {
+                .Err(e) => return fail_msg("list_blobs_all failed: ${e.message}")
+                .Ok(blobs) => {
+                    if blobs.len() != 3 {
+                        return fail_msg("expected 3 blobs across NextMarker pages, got ${blobs.len()}")
+                    }
+                }
+            }
+            log_line("[6/12] Blob: list_blobs_all NextMarker pagination returned all 3 blobs")?
+
+            // 7. Missing blob -> 404 BlobNotFound XML error; delete blobs & containers + 404 ContainerNotFound
+            let miss_b = try azure.storage.blob.download_blob(azure.storage.blob.DownloadBlobRequest {
+                container: "c-alpha"
+                blob: "does-not-exist.bin"
+            })
+            match miss_b {
+                .Ok(_) => return fail_msg("expected 404 BlobNotFound")
+                .Err(e) => {
+                    if e.status != 404 || e.code != .Some("BlobNotFound") {
+                        return fail_msg("expected 404 BlobNotFound, got status=${e.status} code=${e.code ?? ""}")
+                    }
+                }
+            }
+            let _db = try azure.storage.blob.delete_blob(azure.storage.blob.DeleteBlobRequest { container: "c-alpha", blob: "bin/raw.dat" })
+            let _dc1 = try azure.storage.blob.delete_container(azure.storage.blob.DeleteContainerRequest { container: "c-alpha" })
+            let _dc2 = try azure.storage.blob.delete_container(azure.storage.blob.DeleteContainerRequest { container: "c-beta" })
+            let _dc3 = try azure.storage.blob.delete_container(azure.storage.blob.DeleteContainerRequest { container: "c-gamma" })
+            let miss_c = try azure.storage.blob.delete_container(azure.storage.blob.DeleteContainerRequest { container: "no-such-container" })
+            match miss_c {
+                .Ok(_) => return fail_msg("expected 404 ContainerNotFound")
+                .Err(e) => {
+                    if e.status != 404 || e.code != .Some("ContainerNotFound") {
+                        return fail_msg("expected 404 ContainerNotFound, got status=${e.status} code=${e.code ?? ""}")
+                    }
+                }
+            }
+            log_line("[7/12] Blob: delete_blob, delete_container, 404 BlobNotFound & 404 ContainerNotFound verified")?
+        }
+
+        // === QUEUE STORAGE TESTS (HTTPS + Basic OAuth + local CA verification) ===
+        provide {
+            azure.transport.Native
+            azure.transport.CurlTransport(cfg)
+            azure.core.TokenCredential.Static(dummy_jwt, 4_000_000_000)
+            azure.core.Endpoint.Static(queue_url)
+            azure.core.RetryConfig.None
+            azure.core.Clock.Live
+            azure.core.Random.System
+        } {
+            // 8. Create 2 queues + list_queues_all NextMarker pagination
+            let qc1 = try azure.storage.queue.create_queue(azure.storage.queue.CreateQueueRequest { queue: "q-alpha" })
+            if qc1.is_err() { return fail_msg("create_queue q-alpha failed") }
+            let qc2 = try azure.storage.queue.create_queue(azure.storage.queue.CreateQueueRequest { queue: "q-beta" })
+            if qc2.is_err() { return fail_msg("create_queue q-beta failed") }
+            let all_q = try azure.storage.queue.list_queues_all(azure.storage.queue.ListQueuesRequest {
+                prefix: .Some("q-")
+                max_results: .Some(1)
+            }, 10)
+            match all_q {
+                .Err(e) => return fail_msg("list_queues_all failed: ${e.message}")
+                .Ok(qs) => {
+                    if qs.len() != 2 {
+                        return fail_msg("expected 2 queues across NextMarker pages, got ${qs.len()}")
+                    }
+                }
+            }
+            log_line("[8/12] Queue: create_queue + list_queues_all NextMarker pagination returned both queues")?
+
+            // 9. Enqueue message with XML special characters
+            let special_text = "<hello> & \"world\" 'blood'"
+            let enq = try azure.storage.queue.enqueue_message(azure.storage.queue.EnqueueMessageRequest {
+                queue: "q-alpha"
+                message_text: special_text.clone()
+            })
+            if enq.is_err() { return fail_msg("enqueue_message failed") }
+            log_line("[9/12] Queue: enqueue_message with XML special characters succeeded")?
+
+            // 10. Peek message -> verify XML unescaping round-trip
+            let peeked = try azure.storage.queue.peek_messages(azure.storage.queue.PeekMessagesRequest {
+                queue: "q-alpha"
+                num_of_messages: .Some(1)
+            })
+            match peeked {
+                .Err(e) => return fail_msg("peek_messages failed: ${e.message}")
+                .Ok(msgs) => {
+                    if msgs.len() != 1 || msgs[0].message_text != special_text {
+                        return fail_msg("peek_messages round-trip mismatch: got ${msgs.len()} msgs")
+                    }
+                }
+            }
+            log_line("[10/12] Queue: peek_messages XML special-char round-trip verified")?
+
+            // 11. Dequeue message -> delete message with PopReceipt -> verify queue empty
+            let deq = try azure.storage.queue.dequeue_messages(azure.storage.queue.DequeueMessagesRequest {
+                queue: "q-alpha"
+                num_of_messages: .Some(1)
+                visibility_timeout: .Some(30)
+            })
+            let msg_id = ""
+            let pop_rcpt = ""
+            match deq {
+                .Err(e) => return fail_msg("dequeue_messages failed: ${e.message}")
+                .Ok(msgs) => {
+                    if msgs.len() != 1 || msgs[0].message_text != special_text {
+                        return fail_msg("dequeue_messages mismatch")
+                    }
+                    msg_id = msgs[0].message_id.clone()
+                    pop_rcpt = msgs[0].pop_receipt.clone()
+                }
+            }
+            let del_m = try azure.storage.queue.delete_message(azure.storage.queue.DeleteMessageRequest {
+                queue: "q-alpha"
+                message_id: msg_id
+                pop_receipt: pop_rcpt
+            })
+            if del_m.is_err() { return fail_msg("delete_message failed") }
+            let after_peek = try azure.storage.queue.peek_messages(azure.storage.queue.PeekMessagesRequest {
+                queue: "q-alpha"
+                num_of_messages: .Some(1)
+            })
+            match after_peek {
+                .Err(e) => return fail_msg("post-delete peek failed: ${e.message}")
+                .Ok(msgs) => {
+                    if msgs.len() != 0 {
+                        return fail_msg("expected 0 messages after delete_message, got ${msgs.len()}")
+                    }
+                }
+            }
+            log_line("[11/12] Queue: dequeue_messages + delete_message (PopReceipt) + empty check verified")?
+
+            // 12. Delete queues + 404 QueueNotFound XML error
+            let _dq1 = try azure.storage.queue.delete_queue(azure.storage.queue.DeleteQueueRequest { queue: "q-alpha" })
+            let _dq2 = try azure.storage.queue.delete_queue(azure.storage.queue.DeleteQueueRequest { queue: "q-beta" })
+            let miss_q = try azure.storage.queue.delete_queue(azure.storage.queue.DeleteQueueRequest { queue: "no-such-queue" })
+            match miss_q {
+                .Ok(_) => return fail_msg("expected 404 QueueNotFound")
+                .Err(e) => {
+                    if e.status != 404 || e.code != .Some("QueueNotFound") {
+                        return fail_msg("expected 404 QueueNotFound, got status=${e.status} code=${e.code ?? ""}")
+                    }
+                }
+            }
+            log_line("[12/12] Queue: delete_queue + 404 QueueNotFound XML error verified")?
+        }
+
+        log_line("AZURITE_INTEGRATION_OK (12/12 checks passed over HTTPS + local CA verification + basic OAuth)")?
+        0
+    }
+}

@@ -1,0 +1,12 @@
+/// Runnable example: set and get an Azure Key Vault secret without logging its value.
+Package {
+    name: "azure.examples.keyvault_secret"
+    version: "0.1.0"
+    entry: "azure.examples.keyvault_secret.main"
+    deps: [
+        Dep { name: "azure.core", caps: [] }
+        Dep { name: "azure.identity", caps: [] }
+        Dep { name: "azure.keyvault.secrets", caps: [] }
+        Dep { name: "azure.transport", allow_ffi: true }
+    ]
+}

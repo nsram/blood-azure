@@ -1,0 +1,206 @@
+namespace azure.core
+
+/// Executes an authenticated HTTP request with custom headers, content type, and bounded retries.
+/// Non-idempotent methods (POST, PATCH) are not retried unless allow_retry_non_idempotent is true.
+pub fn send_raw(
+    method: HttpMethod,
+    url: str,
+    scope: str,
+    extra_headers: [Header],
+    body: Option<Vec<u8>>,
+    content_type: Option<str>,
+    accept: Option<str>,
+    allow_retry_non_idempotent: bool,
+) -> HttpResponse
+    needs { Transport, TokenCredential, Clock, Random, RetryConfig }
+    fails { AzureError } {
+    let policy = RetryConfig.policy()
+    let can_retry_method = is_method_idempotent(method) || allow_retry_non_idempotent
+    let max_attempts: u32 = if can_retry_method { policy.max_retries + 1 } else { 1 }
+
+    let attempt: u32 = 0
+    while attempt < max_attempts {
+        let access = TokenCredential.get_token(scope)?
+        let headers: Vec<Header> = [
+            Header { name: "Authorization", value: "Bearer ${access.token}" },
+        ]
+        if accept is .Some(acc) {
+            headers.push(Header { name: "Accept", value: acc.clone() })
+        }
+        for h in extra_headers {
+            headers.push(Header { name: h.name.clone(), value: h.value.clone() })
+        }
+        let payload: Vec<u8> = match body {
+            .Some(b) => {
+                if content_type is .Some(ct) {
+                    headers.push(Header { name: "Content-Type", value: ct.clone() })
+                }
+                b.clone()
+            }
+            .None => []
+        }
+        let req = HttpRequest { method, url: url.clone(), headers, body: move payload }
+        let res_try = try Transport.send(req)
+
+        match res_try {
+            .Ok(res) => {
+                if res.status >= 200 && res.status < 300 {
+                    return res
+                }
+                let err = decode_error_response(res)
+                if attempt + 1 < max_attempts && is_retryable_status(res.status) {
+                    let ra = parse_retry_after_ms(res.headers.view_of())
+                    let delay = compute_backoff_ms(policy, attempt, Random.next_u64(), ra)
+                    Clock.sleep_ms(delay)
+                    attempt += 1
+                } else {
+                    fail err
+                }
+            }
+            .Err(err) => {
+                if attempt + 1 < max_attempts && is_retryable_error(err) {
+                    let delay = compute_backoff_ms(policy, attempt, Random.next_u64(), .None)
+                    Clock.sleep_ms(delay)
+                    attempt += 1
+                } else {
+                    fail err
+                }
+            }
+        }
+    }
+
+    fail AzureError {
+        kind: .Transport
+        message: "Request failed after exhausting retries"
+    }
+}
+
+/// Executes an authenticated JSON HTTP request with bounded retries according to RetryConfig.
+pub fn send_request(
+    method: HttpMethod,
+    url: str,
+    scope: str,
+    body: Option<Vec<u8>>,
+    allow_retry_non_idempotent: bool,
+) -> HttpResponse
+    needs { Transport, TokenCredential, Clock, Random, RetryConfig }
+    fails { AzureError } {
+    send_raw(
+        method,
+        url,
+        scope,
+        [],
+        body,
+        .Some("application/json"),
+        .Some("application/json"),
+        allow_retry_non_idempotent,
+    )?
+}
+
+/// Executes an authenticated JSON request with bounded retries and decodes the JSON body.
+pub fn send_json<T: std.Json>(
+    method: HttpMethod,
+    url: str,
+    scope: str,
+    body: Option<Vec<u8>>,
+) -> T
+    needs { Transport, TokenCredential, Clock, Random, RetryConfig }
+    fails { AzureError } {
+    let res = send_request(method, url, scope, body, false)?
+    try {
+        std.json.decode_bytes<T>(res.body.view_of())?
+    } catch {
+        e => fail AzureError {
+            kind: .Serialization
+            status: res.status
+            message: "Failed to decode JSON response: ${e.format()}"
+            request_id: find_header(res.headers.view_of(), "x-ms-request-id")
+            correlation_id: find_header(res.headers.view_of(), "x-ms-correlation-request-id")
+        }
+    }
+}
+
+/// Executes an authenticated request with no request body (e.g. Storage container/queue create or delete).
+pub fn send_empty(
+    method: HttpMethod,
+    url: str,
+    scope: str,
+    extra_headers: [Header],
+) -> HttpResponse
+    needs { Transport, TokenCredential, Clock, Random, RetryConfig }
+    fails { AzureError } {
+    send_raw(method, url, scope, extra_headers, .None, .None, .None, false)?
+}
+
+/// Executes an authenticated request with a raw binary body and explicit Content-Type.
+pub fn send_bytes(
+    method: HttpMethod,
+    url: str,
+    scope: str,
+    extra_headers: [Header],
+    body: Vec<u8>,
+    content_type: str,
+) -> HttpResponse
+    needs { Transport, TokenCredential, Clock, Random, RetryConfig }
+    fails { AzureError } {
+    send_raw(method, url, scope, extra_headers, .Some(body.clone()), .Some(content_type.clone()), .None, false)?
+}
+
+/// Executes an authenticated XML request (e.g. Azure Storage Queue/Blob XML operations).
+pub fn send_xml(
+    method: HttpMethod,
+    url: str,
+    scope: str,
+    extra_headers: [Header],
+    xml_body: Option<str>,
+) -> HttpResponse
+    needs { Transport, TokenCredential, Clock, Random, RetryConfig }
+    fails { AzureError } {
+    let body_bytes: Option<Vec<u8>> = match xml_body {
+        .Some(x) => .Some(std.bytes.of_str(x))
+        .None => .None
+    }
+    send_raw(
+        method,
+        url,
+        scope,
+        extra_headers,
+        body_bytes,
+        .Some("application/xml"),
+        .Some("application/xml"),
+        false,
+    )?
+}
+
+/// Executes a HEAD existence check: returns true on 2xx, false on 404, and fails on other errors.
+pub fn send_head_exists(
+    url: str,
+    scope: str,
+    extra_headers: [Header],
+) -> bool
+    needs { Transport, TokenCredential, Clock, Random, RetryConfig }
+    fails { AzureError } {
+    let res = try send_raw(HttpMethod.Head, url, scope, extra_headers, .None, .None, .None, false)
+    match res {
+        .Ok(_) => true
+        .Err(e) => {
+            if e.status == 404 {
+                false
+            } else {
+                fail e
+            }
+        }
+    }
+}
+
+/// Validates an ARM or Key Vault nextLink against the initial request URL and fetches the next JSON page.
+pub fn send_next_page<T: std.Json>(
+    initial_url: str,
+    next_link: str,
+    scope: str,
+) -> T
+    needs { Transport, TokenCredential, Clock, Random, RetryConfig }
+    fails { AzureError } {
+    let safe_url = validate_next_link(initial_url, next_link)?
+    send_json<T>(HttpMethod.Get, safe_url, scope, .None)?
+}
