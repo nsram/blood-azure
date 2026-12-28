@@ -5,12 +5,17 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+  workflow_dispatch:
+    inputs:
+      blood_version:
+        description: "Blood version to test, like 0.0.25. Leave blank for the latest release, or type pinned for the version in workspace.blood."
+        required: false
+        default: ""
 
 permissions:
   contents: read
 
 env:
-  BLOOD_VERSION: "0.0.24"
   # Explicitly disable live Azure tests in CI. Live tests are manual-only.
   BLOOD_AZURE_LIVE_TESTS: "0"
 
@@ -27,7 +32,31 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends clang libcurl4-openssl-dev curl ca-certificates
 
-      - name: Install Blood 0.0.24 (SHA-256 verified)
+      - name: Resolve Blood version
+        env:
+          INPUT_VERSION: ${{ inputs.blood_version }}
+        run: |
+          set -eu
+          pinned="$(sed -n 's/^[[:space:]]*toolchain:[[:space:]]*"\([^"]*\)".*/\1/p' workspace.blood)"
+          ver="${INPUT_VERSION:-latest}"
+          if [ "$ver" = "pinned" ]; then
+            ver="$pinned"
+          elif [ "$ver" = "latest" ]; then
+            url="$(curl -fsSLI -o /dev/null -w '%{url_effective}' https://github.com/anomalyco/blood/releases/latest)"
+            ver="${url##*/v}"
+          fi
+          if ! printf '%s' "$ver" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "Invalid Blood version: '$ver'" >&2
+            exit 1
+          fi
+          if [ "$ver" != "$pinned" ]; then
+            echo "Testing Blood $ver against pinned $pinned; updating workspace.blood in this CI checkout only."
+            sed -i "s/toolchain: \"$pinned\"/toolchain: \"$ver\"/" workspace.blood
+          fi
+          echo "BLOOD_VERSION=$ver" >> "$GITHUB_ENV"
+          echo "Using Blood $ver"
+
+      - name: Install Blood (SHA-256 verified)
         run: |
           set -eu
           ver="$BLOOD_VERSION"
@@ -72,4 +101,4 @@ jobs:
       - name: Codegen determinism check
         run: |
           node codegen/generate-all.mjs
-          git diff --exit-code
+          git diff --exit-code -- . ':(exclude)workspace.blood'
