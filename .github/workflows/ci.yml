@@ -10,7 +10,7 @@ permissions:
   contents: read
 
 env:
-  BLOOD_VERSION: "0.0.25"
+  BLOOD_VERSION: "0.0.24"
   # Explicitly disable live Azure tests in CI. Live tests are manual-only.
   BLOOD_AZURE_LIVE_TESTS: "0"
 
@@ -27,7 +27,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends clang libcurl4-openssl-dev curl ca-certificates
 
-      - name: Install Blood 0.0.25 (SHA-256 verified)
+      - name: Install Blood 0.0.24 (SHA-256 verified)
         run: |
           set -eu
           ver="$BLOOD_VERSION"
